@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "anchor_date": "2026-01-15",
+  "counters": {
+    "ORG": 1,
+    "PERSON": 1,
+    "EMAIL": 0,
+    "PHONE": 0,
+    "NPWP": 0,
+    "NIK": 0,
+    "BANK_ACCT": 0,
+    "AMOUNT": 0,
+    "AMOUNT_WORDS": 0,
+    "DOC_REF": 0,
+    "DATE": 1
+  },
+  "tokens": {
+    "[ORG_01]": {
+      "category": "ORG",
+      "canonical_value": "PT Contoh Nusantara",
+      "normalized_key": "org:pt contoh nusantara",
+      "variants": [
+        "PT Contoh Nusantara",
+        "PT CN"
+      ]
+    },
+    "[PERSON_01]": {
+      "category": "PERSON",
+      "canonical_value": "Budi Santoso",
+      "normalized_key": "person:budi santoso",
+      "variants": [
+        "Budi Santoso"
+      ]
+    },
+    "[DATE_01_D0]": {
+      "category": "DATE",
+      "canonical_value": "15 Januari 2026",
+      "normalized_key": "date:2026-01-15",
+      "iso_date": "2026-01-15",
+      "offset_days": 0,
+      "variants": [
+        "15 Januari 2026"
+      ]
+    }
+  }
+}

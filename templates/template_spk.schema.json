@@ -1,0 +1,104 @@
+{
+  "template_id": "SPK",
+  "template_filename": "template_spk.docx",
+  "title": "Surat Perintah / Perjanjian Kerja (SPK) - Template Generik",
+  "description": "Skema payload JSON untuk menghasilkan draf SPK standar perusahaan.",
+  "fields": [
+    {
+      "name": "nomor_dokumen",
+      "label": "Nomor SPK",
+      "type": "string",
+      "required": true,
+      "description": "Nomor surat SPK (pertahankan token [DOC_REF_xx] atau isi [PERLU DIISI MANUAL])."
+    },
+    {
+      "name": "judul",
+      "label": "Judul Pekerjaan / SPK",
+      "type": "string",
+      "required": true,
+      "description": "Judul ringkas pekerjaan atau perjanjian kerja."
+    },
+    {
+      "name": "tanggal_berlaku",
+      "label": "Tanggal Berlaku",
+      "type": "string",
+      "required": true,
+      "description": "Tanggal penandatanganan atau mulai berlaku SPK (pertahankan token [DATE_xx_D...] atau [PERLU DIISI MANUAL])."
+    },
+    {
+      "name": "jangka_waktu",
+      "label": "Jangka Waktu Pelaksanaan",
+      "type": "string",
+      "required": true,
+      "description": "Durasi atau batas waktu penyelesaian pekerjaan."
+    },
+    {
+      "name": "pihak_pertama",
+      "label": "Pihak Pertama",
+      "type": "string",
+      "required": true,
+      "description": "Identitas pemberi kerja (pertahankan token [ORG_xx] / [PERSON_xx])."
+    },
+    {
+      "name": "pihak_kedua",
+      "label": "Pihak Kedua",
+      "type": "string",
+      "required": true,
+      "description": "Identitas pelaksana/vendor (pertahankan token [ORG_xx] / [PERSON_xx])."
+    },
+    {
+      "name": "ruang_lingkup_pekerjaan",
+      "label": "Ruang Lingkup Pekerjaan",
+      "type": "string",
+      "required": true,
+      "description": "Rincian pekerjaan, deliverables, dan standar hasil yang disepakati."
+    },
+    {
+      "name": "nilai_kontrak",
+      "label": "Nilai Kontrak (Angka)",
+      "type": "string",
+      "required": true,
+      "description": "Nilai kontrak dalam angka (pertahankan token [AMOUNT_xx] atau isi [PERLU DIISI MANUAL])."
+    },
+    {
+      "name": "terbilang",
+      "label": "Nilai Terbilang",
+      "type": "string",
+      "required": true,
+      "description": "Nilai kontrak terbilang (pertahankan token [AMOUNT_WORDS_xx] atau isi [PERLU DIISI MANUAL])."
+    },
+    {
+      "name": "ketentuan_pembayaran",
+      "label": "Ketentuan Pembayaran",
+      "type": "string",
+      "required": true,
+      "description": "Mekanisme termin, syarat tagihan, dan informasi rekening (pertahankan token [BANK_ACCT_xx] / [NPWP_xx])."
+    },
+    {
+      "name": "ketentuan_khusus",
+      "label": "Ketentuan Khusus & Pasal",
+      "type": "array",
+      "item_type": "object",
+      "item_fields": [
+        "judul_pasal",
+        "isi_pasal"
+      ],
+      "required": true,
+      "description": "Daftar pasal kewajiban, serah terima, penalti, atau kerahasiaan dengan kunci 'judul_pasal' dan 'isi_pasal'."
+    },
+    {
+      "name": "referensi_terkait",
+      "label": "Referensi Dokumen Terkait",
+      "type": "string",
+      "required": true,
+      "description": "Referensi SOP, SPK sebelumnya, atau lampiran terkait."
+    },
+    {
+      "name": "penutup",
+      "label": "Klausul Penutup",
+      "type": "string",
+      "required": true,
+      "description": "Penutup perjanjian dan catatan penandatanganan draf."
+    }
+  ]
+}

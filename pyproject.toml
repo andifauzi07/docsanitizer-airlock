@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docsanitizer-airlock"
+version = "1.0.0"
+description = "Local-First Airlock for sanitizing, analyzing, and restoring internal SOP/SPK documents"
+readme = "PRD.md"
+requires-python = ">=3.11"
+dependencies = [
+    "streamlit>=1.35.0",
+    "pymupdf>=1.24.0",
+    "python-docx>=1.1.0",
+    "docxtpl>=0.18.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

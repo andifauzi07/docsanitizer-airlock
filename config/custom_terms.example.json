@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "terms": [
+    {
+      "id": "term_org_001",
+      "category": "ORG",
+      "canonical": "PT Contoh Nusantara",
+      "aliases": [
+        "PT Contoh Nusantara",
+        "Contoh Nusantara",
+        "PT CN"
+      ],
+      "whole_word": true
+    },
+    {
+      "id": "term_person_001",
+      "category": "PERSON",
+      "canonical": "Budi Santoso",
+      "aliases": [
+        "Budi Santoso",
+        "Pak Budi"
+      ],
+      "whole_word": true
+    }
+  ],
+  "ignore_terms": [
+    "SOP",
+    "SPK",
+    "202601010001"
+  ]
+}

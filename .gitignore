@@ -1,0 +1,58 @@
+# Python & virtual environments
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+*.egg
+dist/
+build/
+
+# Testing, coverage, & static analysis caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# DocSanitizer Airlock sensitive local directories and files
+inbox/
+arsip/
+staging/
+output/
+
+# Exclude all runtime/sensitive files in /config/ (custom_terms.json, mapping.json,
+# relasi.db, extracted/, backups, temp files) while keeping *.example.json tracked.
+/config/*
+!/config/*.example.json
+
+# Atomic backups/temp files, SQLite databases, Office lock files, env/secrets, & logs
+*.bak
+*.tmp
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+~$*
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+logs/
+*.log
+
+# IDE / OS artifacts
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini

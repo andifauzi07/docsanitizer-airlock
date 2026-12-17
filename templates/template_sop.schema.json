@@ -1,0 +1,91 @@
+{
+  "template_id": "SOP",
+  "template_filename": "template_sop.docx",
+  "title": "Standar Operasional Prosedur (SOP) - Template Generik",
+  "description": "Skema payload JSON untuk menghasilkan draf SOP standar perusahaan.",
+  "fields": [
+    {
+      "name": "nomor_dokumen",
+      "label": "Nomor Dokumen",
+      "type": "string",
+      "required": true,
+      "description": "Nomor identifikasi SOP (pertahankan token [DOC_REF_xx] atau isi [PERLU DIISI MANUAL])."
+    },
+    {
+      "name": "judul",
+      "label": "Judul SOP",
+      "type": "string",
+      "required": true,
+      "description": "Judul lengkap Standar Operasional Prosedur."
+    },
+    {
+      "name": "versi",
+      "label": "Versi",
+      "type": "string",
+      "required": true,
+      "description": "Nomor versi dokumen, misalnya 1.0 atau 2.0 (DRAF)."
+    },
+    {
+      "name": "tanggal_berlaku",
+      "label": "Tanggal Berlaku",
+      "type": "string",
+      "required": true,
+      "description": "Tanggal berlaku efektif (pertahankan token [DATE_xx_D...] atau [PERLU DIISI MANUAL])."
+    },
+    {
+      "name": "departemen_terkait",
+      "label": "Departemen / Unit Terkait",
+      "type": "string",
+      "required": true,
+      "description": "Departemen, divisi, atau pihak internal yang menjalankan SOP."
+    },
+    {
+      "name": "tujuan",
+      "label": "Tujuan",
+      "type": "string",
+      "required": true,
+      "description": "Tujuan utama penyusunan dan penerapan SOP."
+    },
+    {
+      "name": "ruang_lingkup",
+      "label": "Ruang Lingkup",
+      "type": "string",
+      "required": true,
+      "description": "Batasan aktivitas, unit, dan kondisi berlakunya SOP."
+    },
+    {
+      "name": "definisi_istilah",
+      "label": "Definisi & Istilah",
+      "type": "string",
+      "required": true,
+      "description": "Penjelasan istilah kunci atau [PERLU DIISI MANUAL] jika belum tersedia."
+    },
+    {
+      "name": "prosedur",
+      "label": "Prosedur / Langkah Kerja",
+      "type": "array",
+      "item_type": "object",
+      "item_fields": [
+        "tahap",
+        "pelaksana",
+        "deskripsi"
+      ],
+      "required": true,
+      "description": "Daftar langkah kerja terstruktur berisi objek dengan kunci 'tahap', 'pelaksana', dan 'deskripsi'."
+    },
+    {
+      "name": "referensi_terkait",
+      "label": "Referensi Dokumen Terkait",
+      "type": "string",
+      "required": true,
+      "description": "Daftar nomor/judul dokumen rujukan atau dokumen sebelumnya."
+    },
+    {
+      "name": "catatan_persetujuan",
+      "label": "Catatan Persetujuan",
+      "type": "string",
+      "required": true,
+      "description": "Catatan verifikasi, pemilik proses, atau status persetujuan draf."
+    }
+  ]
+}
