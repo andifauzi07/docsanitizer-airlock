@@ -1,0 +1,23 @@
+## Purpose
+
+Menyediakan antarmuka web lokal bertahap yang mudah dipakai pengguna non-teknis tanpa perintah terminal harian serta memastikan isolasi ketat dokumen mentah dan konfigurasi sensitif di perangkat lokal.
+
+## ADDED Requirements
+
+### Requirement: Non-technical daily workflow and zero-CLI launcher
+Sistem MUST menyediakan antarmuka web lokal yang tersusun ke dalam tahapan kerja berurutan (unggah dan relasi, gerbang tinjauan sanitasi, validasi dan de-sanitasi output, serta arsip dan pengelolaan kamus) dan MUST menyediakan peluncur sekali klik lokal sehingga operasional harian tidak memerlukan pengetikan perintah terminal.
+
+#### Scenario: Non-technical user completes workflow without terminal commands
+- **WHEN** pengguna menjalankan peluncur lokal dan mengikuti empat tahapan antarmuka dari unggah dokumen hingga unduh atau arsip hasil
+- **THEN** seluruh siklus analisis dan pembuatan draf selesai tanpa mengharuskan pengguna mengetik perintah CLI maupun menyunting file JSON secara manual
+
+### Requirement: Local-first privacy boundary and sensitive directory isolation
+Sistem MUST menjalankan seluruh proses sanitasi, penyimpanan relasi, dan de-sanitasi secara lokal tanpa panggilan jaringan keluar, mengecualikan direktori data sensitif (`inbox/`, `arsip/`, `config/`, `staging/`, `output/`) dari pelacakan version control, dan mendukung pengaturan lokasi direktori data agar terpisah dari sinkronisasi cloud publik.
+
+#### Scenario: Full workflow executes offline without external API requests
+- **WHEN** sistem memproses dokumen dari tahap ekstraksi hingga de-sanitasi output akhir
+- **THEN** sistem tidak melakukan koneksi jaringan keluar ke layanan AI maupun penyimpanan eksternal apa pun
+
+#### Scenario: Repository ignore rules protect sensitive local directories
+- **WHEN** status version control proyek diperiksa setelah aplikasi digunakan memproses dokumen
+- **THEN** file dokumen mentah, tabel pemetaan, kamus istilah, basis data relasi, staging, dan output ter-unmask tidak masuk ke area pelacakan repositori
