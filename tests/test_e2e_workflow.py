@@ -214,3 +214,121 @@ def test_streamlit_app_renders_cleanly_offline(tmp_path: Path, monkeypatch) -> N
     at.run()
     assert not at.exception
     assert len(at.tabs) == 4
+
+
+def test_tab2_markdown_review_preview_controls_and_clean_export(tmp_path: Path, monkeypatch) -> None:
+    from streamlit.testing.v1 import AppTest
+
+    data_dir = tmp_path / "ui_tab2_data"
+    monkeypatch.setenv("DOCSANITIZER_DATA_DIR", str(data_dir))
+    paths = get_paths(init=True)
+    if not (paths.templates_dir / "template_spk.docx").exists():
+        generate_generic_templates(paths.templates_dir)
+    store = RelationStore(paths.relasi_db_path)
+
+    ref_md = paths.extracted_dir / "SOP-REF-01.md"
+    atomic_write_text(
+        ref_md,
+        "# SOP Referensi\n\nKetentuan umum pengadaan vendor.\n",
+        create_backup=False,
+    )
+    store.upsert_document(
+        doc_id="SOP-REF-01",
+        judul="SOP Referensi Pengadaan",
+        tipe="SOP",
+        versi="1.0",
+        tanggal_berlaku="2025-05-01",
+        status="archived",
+        extracted_md_path=str(ref_md),
+    )
+
+    active_md = paths.extracted_dir / "SPK-TEST-01.md"
+    atomic_write_text(
+        active_md,
+        "# Klausul Kontrak <script>alert(1)</script> & Uji\n\n"
+        "Pihak Pertama: PT Alpha.\n"
+        "Mitra cadangan: PT Mitra Baru (Bapak Budi Santoso).\n"
+        "Kode verifikasi: 998877665544.\n\n"
+        "| Komponen | Keterangan |\n"
+        "| --- | --- |\n"
+        "| Rekanan | PT Alpha |\n"
+        "| Tiket | 998877665544 |\n",
+        create_backup=False,
+    )
+    store.upsert_document(
+        doc_id="SPK-TEST-01",
+        judul="SPK Uji Review",
+        tipe="SPK",
+        versi="1.0",
+        tanggal_berlaku="2026-01-10",
+        status="inbox",
+        extracted_md_path=str(active_md),
+    )
+    store.set_document_relations("SPK-TEST-01", ref_docs=["SOP-REF-01"])
+    add_custom_term(paths.custom_terms_path, category="ORG", canonical="PT Alpha")
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path), default_timeout=15)
+    at.session_state["active_doc_id"] = "SPK-TEST-01"
+    at.run()
+    assert not at.exception
+
+    tab2 = at.tabs[1]
+    # Plain text preview text_area and plain-text mode toggle must not exist in Tab 2
+    assert len(tab2.text_area) == 0
+    assert len(tab2.toggle) == 0
+    assert len(tab2.radio) == 0
+
+    # Toolbar controls exist with expected defaults
+    assert at.text_input(key="review_search_query").label == "Cari kata / token di pratinjau"
+    assert at.selectbox(key="review_doc_filter").value == "ALL"
+    assert list(at.multiselect(key="review_highlight_types").value) == [
+        "Token Tersensor",
+        "Peringatan Angka",
+        "Kandidat Perlu Cek",
+    ]
+    assert at.checkbox(key="review_show_original_tooltip").value is True
+
+    tab2_md_joined = "\n".join(m.value for m in tab2.markdown)
+    assert '<div class="airlock-review-box">' in tab2_md_joined
+    assert "<table><thead><tr>" in tab2_md_joined
+    assert "airlock-badge" in tab2_md_joined
+    assert "airlock-warn" in tab2_md_joined
+    assert "airlock-hint" in tab2_md_joined
+    assert "PT Alpha" in tab2_md_joined  # visible in original-value tooltip
+    assert "<script>alert(1)</script>" not in tab2_md_joined
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in tab2_md_joined
+
+    # Interactive search + hiding original tooltip
+    at.text_input(key="review_search_query").set_value("Mitra")
+    at.checkbox(key="review_show_original_tooltip").uncheck()
+    at.run()
+    assert not at.exception
+
+    tab2_after_search = "\n".join(m.value for m in at.tabs[1].markdown)
+    assert '<mark class="airlock-search">Mitra</mark>' in tab2_after_search
+    assert "PT Alpha" not in tab2_after_search
+
+    # Document filter isolates preview to the referenced document
+    at.selectbox(key="review_doc_filter").select("SOP-REF-01")
+    at.run()
+    assert not at.exception
+    review_boxes = [m.value for m in at.tabs[1].markdown if '<div class="airlock-review-box">' in m.value]
+    assert len(review_boxes) == 1
+    assert "Ketentuan umum pengadaan vendor." in review_boxes[0]
+    assert "998877665544" not in review_boxes[0]
+
+    # Export files and combined prompt remain pure Markdown without review HTML markup
+    staging_bundle_path = paths.staging_dir / "SPK-TEST-01_bundle_clean.md"
+    assert staging_bundle_path.exists()
+    staging_text = staging_bundle_path.read_text(encoding="utf-8")
+    assert "PT Alpha" not in staging_text
+    assert "airlock-review-box" not in staging_text
+    assert "airlock-badge" not in staging_text
+    assert "<span " not in staging_text
+    assert "<mark " not in staging_text
+    assert "<table>" not in staging_text
+
+    combined_text = at.session_state["staging_result"].combined_prompt_and_bundle
+    assert "airlock-review-box" not in combined_text
+    assert "<mark " not in combined_text

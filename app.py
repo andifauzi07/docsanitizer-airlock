@@ -33,7 +33,14 @@ from src.restore import (
     restore_and_render_outputs,
     validate_ai_response,
 )
+from src.review_renderer import (
+    REVIEW_HIGHLIGHT_OPTIONS,
+    get_review_css,
+    render_review_legend_html,
+    render_review_markdown,
+)
 from src.sanitize import (
+    WarningItem,
     add_custom_term,
     add_ignore_term,
     load_custom_terms,
@@ -373,6 +380,112 @@ def _render_tab1_ingest(paths: AppPaths, store: RelationStore) -> None:
             )
 
 
+def _select_review_preview_source(
+    bundle_res: BundleAssemblyResult,
+    selected_doc_id: str,
+) -> tuple[str, list[WarningItem]]:
+    """Select full bundle Markdown or a single document entry with its scoped warnings."""
+    if selected_doc_id != "ALL":
+        for entry in bundle_res.documents:
+            if entry.doc_id == selected_doc_id:
+                role_label = (
+                    "DOKUMEN AKTIF"
+                    if entry.role == "ACTIVE"
+                    else f"DOKUMEN TERKAIT ({entry.role})"
+                )
+                doc_markdown = (
+                    f"## [{role_label}] {entry.doc_ref_token} — {entry.judul}\n"
+                    f"- **Tipe:** {entry.tipe} | **Versi:** {entry.versi} | "
+                    f"**Tanggal Berlaku:** {entry.tanggal_berlaku or '-'} | **Status:** {entry.status}\n\n"
+                    f"{entry.clean_markdown.strip()}\n"
+                )
+                return doc_markdown, list(entry.sanitization.warnings)
+    return bundle_res.bundle_markdown, list(bundle_res.warnings)
+
+
+def _render_markdown_review_preview(
+    bundle_res: BundleAssemblyResult,
+    paths: AppPaths,
+) -> None:
+    """Render the interactive Markdown Review toolbar, legend, summary, and preview box."""
+    st.subheader("Pratinjau Markdown Review Paket Bersih (*_bundle_clean.md)")
+
+    doc_options = ["ALL"] + [doc.doc_id for doc in bundle_res.documents]
+    doc_labels = {"ALL": "Semua Dokumen (Paket Lengkap)"}
+    for doc in bundle_res.documents:
+        doc_labels[doc.doc_id] = f"[{doc.role}] {doc.doc_ref_token} — {doc.judul}"
+
+    if st.session_state.get("review_doc_filter") not in doc_options:
+        st.session_state["review_doc_filter"] = "ALL"
+
+    tb1, tb2, tb3 = st.columns([2, 2, 2])
+    search_query = tb1.text_input(
+        "Cari kata / token di pratinjau",
+        placeholder="Contoh: [ORG_01], PT, penalti, 9988...",
+        key="review_search_query",
+    )
+    selected_doc_id = tb2.selectbox(
+        "Filter Dokumen",
+        options=doc_options,
+        format_func=lambda did: doc_labels.get(did, did),
+        key="review_doc_filter",
+    )
+    selected_highlights = tb3.multiselect(
+        "Sorotan Aktif",
+        options=list(REVIEW_HIGHLIGHT_OPTIONS),
+        default=list(REVIEW_HIGHLIGHT_OPTIONS),
+        key="review_highlight_types",
+    )
+
+    show_original_tooltip = st.checkbox(
+        "Tampilkan nilai asli di tooltip (hover)",
+        value=True,
+        key="review_show_original_tooltip",
+        help="Matikan saat berbagi layar untuk menyembunyikan nilai kanonik asli pada tooltip.",
+    )
+
+    preview_markdown, preview_warnings = _select_review_preview_source(
+        bundle_res,
+        selected_doc_id,
+    )
+    mapping = load_mapping(paths.mapping_path)
+    custom_terms = load_custom_terms(paths.custom_terms_path)
+
+    render_res = render_review_markdown(
+        preview_markdown,
+        mapping=mapping,
+        warnings=preview_warnings,
+        search_query=search_query,
+        highlight_tokens=("Token Tersensor" in selected_highlights),
+        highlight_warnings=("Peringatan Angka" in selected_highlights),
+        highlight_hints=("Kandidat Perlu Cek" in selected_highlights),
+        show_original_tooltip=show_original_tooltip,
+        ignore_terms=custom_terms.get("ignore_terms", []),
+    )
+
+    st.markdown(
+        f"{get_review_css()}\n{render_review_legend_html()}",
+        unsafe_allow_html=True,
+    )
+
+    summary_parts = [
+        f"Sorotan aktif: **{render_res.token_count}** token tersensor",
+        f"**{render_res.warning_count}** peringatan angka",
+        f"**{render_res.hint_count}** kandidat perlu cek",
+    ]
+    if search_query.strip():
+        safe_q = search_query.strip().replace("`", "'")
+        summary_parts.append(
+            f"**{render_res.search_match_count}** kecocokan untuk `{safe_q}`"
+        )
+    st.markdown(" | ".join(summary_parts))
+
+    if search_query.strip() and render_res.search_match_count == 0:
+        st.info(f"Tidak ada kecocokan untuk '{search_query.strip()}' pada tampilan dokumen aktif.")
+
+    st.markdown(render_res.html, unsafe_allow_html=True)
+
+
 def _render_tab2_review_gate(paths: AppPaths, store: RelationStore) -> None:
     st.header("2. Gerbang Review, Peringatan & Ekspor Prompt")
     active_id = st.session_state.get("active_doc_id")
@@ -549,16 +662,9 @@ def _render_tab2_review_gate(paths: AppPaths, store: RelationStore) -> None:
                     st.success(f"Istilah '{q_canon.strip()}' ditambahkan dan paket disanitasi ulang.")
                     st.rerun()
 
-    # Clean Bundle Preview
+    # Clean Bundle Markdown Review Preview
     st.divider()
-    st.subheader("Pratinjau Teks Paket Bersih (*_bundle_clean.md)")
-    st.text_area(
-        "Pratinjau Paket Bersih",
-        value=bundle_res.bundle_markdown,
-        height=320,
-        disabled=True,
-        label_visibility="collapsed",
-    )
+    _render_markdown_review_preview(bundle_res, paths)
 
     # Dual Export Section
     st.divider()
