@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docsanitizer-airlock"
-version = "1.0.0"
-description = "Local-First Airlock for sanitizing, analyzing, and restoring internal SOP/SPK documents"
+version = "2.0.0"
+description = "Plug-and-Play Local-First Managerial Data, Evaluation & Decision Airlock"
 readme = "PRD.md"
 requires-python = ">=3.11"
 dependencies = [
