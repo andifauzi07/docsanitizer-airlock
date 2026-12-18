@@ -22,7 +22,7 @@ Sistem MUST menyediakan antarmuka web lokal yang tersusun ke dalam tahapan kerja
 - **THEN** sistem mengekstrak seluruh berkas, menghubungkan relasi antar-dokumen secara otomatis, dan menampilkan peta jaringan relasi siap evaluasi di antarmuka
 
 ### Requirement: Local-first privacy boundary and sensitive directory isolation
-Sistem MUST menjalankan seluruh proses sanitasi, penyimpanan relasi, dan de-sanitasi secara lokal tanpa panggilan jaringan keluar, mengecualikan direktori data sensitif (`inbox/`, `arsip/`, `config/`, `staging/`, `output/`) dari pelacakan version control, dan mendukung pengaturan lokasi direktori data agar terpisah dari sinkronisasi cloud publik.
+Sistem MUST menjalankan seluruh proses sanitasi, penyimpanan relasi, dan de-sanitasi secara lokal tanpa panggilan jaringan keluar, mengecualikan direktori data sensitif (`inbox/`, `arsip/`, `config/`, `staging/`, `output/`, `workspaces/`) dari pelacakan version control, dan mendukung pengaturan lokasi direktori data agar terpisah dari sinkronisasi cloud publik.
 
 #### Scenario: Full workflow executes offline without external API requests
 - **WHEN** sistem memproses dokumen dari tahap ekstraksi hingga de-sanitasi output akhir
@@ -30,4 +30,15 @@ Sistem MUST menjalankan seluruh proses sanitasi, penyimpanan relasi, dan de-sani
 
 #### Scenario: Repository ignore rules protect sensitive local directories
 - **WHEN** status version control proyek diperiksa setelah aplikasi digunakan memproses dokumen
-- **THEN** file dokumen mentah, tabel pemetaan, kamus istilah, basis data relasi, staging, dan output ter-unmask tidak masuk ke area pelacakan repositori
+- **THEN** file dokumen mentah, tabel pemetaan, kamus istilah, basis data relasi, staging, workspace kasus, template kustom perusahaan, dan output ter-unmask tidak masuk ke area pelacakan repositori
+
+### Requirement: Multi-workspace and case isolation
+Sistem MUST mendukung pemisahan ruang kerja (*Workspace / Case Isolation*) di mana setiap workspace kasus memiliki basis data relasi SQLite, tabel pemetaan token `mapping.json`, kamus istilah, template kustom, serta direktori dokumen yang terisolasi satu sama lain, sambil menjaga workspace `default` tetap kompatibel penuh dengan tata letak data bawaan.
+
+#### Scenario: Creating an isolated case workspace copies dictionary without leaking tokens or raw documents
+- **WHEN** pengguna membuat workspace kasus baru dengan opsi menyalin kamus istilah dan template Word kustom dari workspace aktif sebelumnya
+- **THEN** sistem menyiapkan direktori workspace baru dengan salinan kamus istilah dan template kustom tersebut, namun memulai `mapping.json` serta `relasi.db` dalam keadaan kosong tanpa membawa dokumen mentah maupun token dari kasus lain
+
+#### Scenario: Default workspace is protected from accidental deletion and path traversal is rejected
+- **WHEN** pengguna mencoba menghapus workspace `default` atau memasukkan nama workspace yang memuat pola path traversal seperti `../`
+- **THEN** sistem menolak aksi tersebut dengan pesan kesalahan yang jelas dan menjaga keutuhan seluruh data lokal

@@ -28,7 +28,7 @@ jobs:
 
       - name: Airlock Data Hygiene Check (No Tracked PII / Runtime State)
         run: |
-          FORBIDDEN=$(git ls-files | grep -E '^(inbox|arsip|staging|output)/|^config/(mapping\.json|custom_terms\.json|relasi\.db)|^\.env$' || true)
+          FORBIDDEN=$(git ls-files | grep -E '^(inbox|arsip|staging|output|workspaces)/|^config/(mapping\.json|custom_terms\.json|relasi\.db|workspaces\.json|custom_templates/)|^\.env$' || true)
           if [ -n "$FORBIDDEN" ]; then
             echo "::error::Runtime airlock state or secret files MUST NOT be tracked in Git:"
             echo "$FORBIDDEN"

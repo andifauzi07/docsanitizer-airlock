@@ -28,13 +28,19 @@ from src.extractor import (
     infer_document_type,
 )
 from src.paths import (
+    DEFAULT_WORKSPACE_SLUG,
     TOKEN_CATEGORIES,
     AppPaths,
     atomic_write_bytes,
     atomic_write_text,
     backup_path_for,
+    create_workspace,
+    delete_workspace,
+    get_active_workspace_slug,
     get_paths,
     is_cloud_synced_path,
+    list_workspaces,
+    set_active_workspace_slug,
 )
 from src.prompt_builder import (
     MANAGERIAL_TASK_MODES,
@@ -68,7 +74,14 @@ from src.sanitize import (
 )
 from src.template_schema import (
     TEMPLATE_FILES,
+    build_starter_custom_template_bytes,
+    delete_custom_template,
     generate_generic_templates,
+    inspect_docx_template_variables,
+    list_available_templates,
+    list_custom_templates,
+    load_schema_for_type,
+    register_custom_template,
     validate_all_templates,
 )
 
@@ -134,7 +147,55 @@ def _ensure_templates_ready(paths: AppPaths) -> list[Any]:
     )
     if missing_tpl:
         generate_generic_templates(paths.templates_dir)
-    return validate_all_templates(paths.templates_dir)
+    return validate_all_templates(
+        paths.templates_dir,
+        custom_templates_dir=paths.custom_templates_dir,
+    )
+
+
+def _get_template_options(paths: AppPaths) -> tuple[list[str], dict[str, str]]:
+    """Return ordered template IDs and display labels for SOP, SPK, and workspace custom templates."""
+    items = list_available_templates(paths.templates_dir, paths.custom_templates_dir)
+    ids: list[str] = []
+    labels: dict[str, str] = {}
+    for item in items:
+        tid = str(item["template_id"])
+        ids.append(tid)
+        if item.get("is_custom"):
+            labels[tid] = f"{item['title']} (Kustom)"
+        else:
+            labels[tid] = f"{tid} (Standar)"
+    return ids, labels
+
+
+def _reset_workspace_transient_state() -> None:
+    """Clear document/bundle/validation widget session state when switching workspaces."""
+    transient_keys = (
+        "active_doc_id",
+        "draft_doc_id",
+        "draft_judul",
+        "draft_tipe",
+        "draft_versi",
+        "draft_tanggal",
+        "draft_source_path",
+        "draft_source_filename",
+        "draft_extracted_md",
+        "last_uploaded_sig",
+        "last_extract_error",
+        "bundle_result",
+        "staging_result",
+        "selected_related_ids",
+        "last_validation",
+        "last_restoration",
+        "last_auto_relation_notes",
+        "target_template_type",
+        "ai_response_text",
+        "user_objective",
+        "user_objective_input",
+        "restore_doc_id_input",
+    )
+    for key in transient_keys:
+        st.session_state.pop(key, None)
 
 
 def _suggest_doc_id_from_filename(filename: str) -> str:
@@ -202,6 +263,72 @@ def _render_sidebar(paths: AppPaths, store: RelationStore, tpl_results: list[Any
     st.sidebar.title("DocSanitizer Airlock")
     st.sidebar.caption("Managerial Data & Decision Airlock")
 
+    workspaces = list_workspaces()
+    ws_by_slug = {str(w["slug"]): w for w in workspaces}
+    ws_slugs = list(ws_by_slug.keys())
+    cur_ws = paths.workspace_slug if paths.workspace_slug in ws_by_slug else DEFAULT_WORKSPACE_SLUG
+
+    selected_ws = st.sidebar.selectbox(
+        "Kasus / Workspace Aktif",
+        options=ws_slugs,
+        index=ws_slugs.index(cur_ws),
+        format_func=lambda s: (
+            str(ws_by_slug[s]["name"])
+            if s == DEFAULT_WORKSPACE_SLUG
+            else f"{ws_by_slug[s]['name']} ({s})"
+        ),
+        key="sidebar_workspace_select",
+        help="Setiap workspace memiliki dokumen, relasi SQLite, dan tabel token mapping.json yang terisolasi.",
+    )
+    if selected_ws != paths.workspace_slug:
+        set_active_workspace_slug(selected_ws)
+        st.session_state["active_workspace"] = selected_ws
+        _reset_workspace_transient_state()
+        st.rerun()
+
+    ws_desc = str(ws_by_slug.get(cur_ws, {}).get("description") or "").strip()
+    if ws_desc:
+        st.sidebar.caption(ws_desc)
+
+    with st.sidebar.expander("+ Buat Kasus / Workspace Baru", expanded=False):
+        with st.form("sidebar_create_workspace_form"):
+            new_ws_name = st.text_input(
+                "Nama Kasus / Divisi",
+                placeholder="Contoh: Audit Logistik Q2",
+                key="new_ws_name_input",
+            )
+            new_ws_desc = st.text_input(
+                "Deskripsi Singkat (opsional)",
+                placeholder="Evaluasi SLA & kontrak vendor Q2",
+                key="new_ws_desc_input",
+            )
+            copy_terms_chk = st.checkbox(
+                "Salin kamus istilah (custom_terms.json) saat ini",
+                value=True,
+                key="new_ws_copy_terms",
+            )
+            copy_tpl_chk = st.checkbox(
+                "Salin template Word (.docx) kustom saat ini",
+                value=True,
+                key="new_ws_copy_tpls",
+            )
+            if st.form_submit_button("Buat & Aktifkan Workspace", use_container_width=True):
+                try:
+                    created = create_workspace(
+                        new_ws_name,
+                        description=new_ws_desc,
+                        copy_from_slug=paths.workspace_slug,
+                        copy_custom_terms=copy_terms_chk,
+                        copy_custom_templates=copy_tpl_chk,
+                        set_active=True,
+                    )
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state["active_workspace"] = str(created["slug"])
+                    _reset_workspace_transient_state()
+                    st.rerun()
+
     active_id = st.session_state.get("active_doc_id")
     if active_id:
         st.sidebar.success(f"Fokus Aktif: `{active_id}`")
@@ -266,9 +393,13 @@ def _render_sidebar(paths: AppPaths, store: RelationStore, tpl_results: list[Any
 
     st.sidebar.divider()
     st.sidebar.subheader("Status Workspace")
+    custom_tpl_count = sum(1 for res in tpl_results if str(res.template_id).startswith("CUSTOM:"))
     all_valid = all(res.is_valid for res in tpl_results)
     if all_valid:
-        st.sidebar.success("Template SOP & SPK siap pakai.")
+        if custom_tpl_count > 0:
+            st.sidebar.success(f"Template SOP, SPK + {custom_tpl_count} kustom siap pakai.")
+        else:
+            st.sidebar.success("Template SOP & SPK siap pakai.")
     else:
         for res in tpl_results:
             if not res.is_valid:
@@ -786,16 +917,20 @@ def _render_tab2_review_gate(paths: AppPaths, store: RelationStore) -> None:
         )
         st.session_state["managerial_task_mode"] = task_mode
 
+        tpl_ids, tpl_labels = _get_template_options(paths)
         tpl_default = st.session_state.get("target_template_type") or (
             active_doc["tipe"] if active_doc["tipe"] in ("SOP", "SPK") else "SOP"
         )
+        if tpl_default not in tpl_ids:
+            tpl_default = "SOP"
         template_type = m_col2.selectbox(
             "Template Draf (.docx)",
-            options=["SOP", "SPK"],
-            index=0 if tpl_default == "SOP" else 1,
+            options=tpl_ids,
+            index=tpl_ids.index(tpl_default),
+            format_func=lambda k: tpl_labels.get(k, k),
             key="target_template_select",
             disabled=(task_mode != "DRAFT_DOCUMENT"),
-            help="Aktif saat memilih mode 'Analisa + Buat Draf Dokumen Resmi'.",
+            help="Pilih SOP, SPK, atau template Word (.docx) kustom perusahaan yang diunggah di Tab 4.",
         )
         st.session_state["target_template_type"] = template_type
 
@@ -814,6 +949,11 @@ def _render_tab2_review_gate(paths: AppPaths, store: RelationStore) -> None:
             key="user_objective_input",
         )
         st.session_state["user_objective"] = user_objective
+        if task_mode == "DRAFT_DOCUMENT":
+            st.caption(
+                "Tips: Anda juga dapat mengunggah template Word (`.docx`) ber-kop resmi perusahaan sendiri "
+                "di **Tab 4 -> B. Template Word Kustom Perusahaan**."
+            )
 
         related_auto = store.get_related_documents(active_id, hops=hops, include_reverse_ref=True)
         other_docs = [d for d in store.list_documents() if d["doc_id"] != active_id]
@@ -1097,26 +1237,46 @@ def _render_tab2_review_gate(paths: AppPaths, store: RelationStore) -> None:
             _open_local_folder(paths.staging_dir)
 
 
-def _resolve_require_json(mode_choice: str, response_text: str) -> bool:
+def _resolve_require_json(
+    mode_choice: str,
+    response_text: str,
+    *,
+    template_type: str = "SOP",
+    paths: AppPaths | None = None,
+) -> bool:
     if mode_choice == "STRUCTURED_TEMPLATE":
         return True
     if mode_choice == "FREEFORM_REPORT":
         return False
-    return detect_response_has_json_payload(response_text)
+    expected_fields: set[str] | None = None
+    if paths is not None:
+        try:
+            _, schema = load_schema_for_type(
+                template_type,
+                paths.templates_dir,
+                custom_templates_dir=paths.custom_templates_dir,
+            )
+            expected_fields = {str(f["name"]) for f in schema.get("fields", [])}
+        except Exception:
+            expected_fields = None
+    return detect_response_has_json_payload(response_text, expected_fields=expected_fields)
 
 
 def _render_tab3_restore(paths: AppPaths, store: RelationStore) -> None:
     st.header("3. Buka Sensor Jawaban AI & Unduh Laporan Keputusan (.docx)")
     active_id = st.session_state.get("active_doc_id") or "LAPORAN_MANAJERIAL"
+    tpl_ids, tpl_labels = _get_template_options(paths)
     default_tpl = st.session_state.get("target_template_type") or "SOP"
+    if default_tpl not in tpl_ids:
+        default_tpl = "SOP"
 
-    c1, c2, c3 = st.columns([2, 2, 1])
+    c1, c2, c3 = st.columns([2, 2, 1.2])
     output_doc_id = c1.text_input("Nama / ID Laporan Output", value=active_id, key="restore_doc_id_input")
     restore_mode_options = ["AUTO", "FREEFORM_REPORT", "STRUCTURED_TEMPLATE"]
     restore_mode_labels = {
-        "AUTO": "Otomatis (Laporan Keputusan/Data atau Draf SOP/SPK)",
+        "AUTO": "Otomatis (Laporan Keputusan/Data atau Draf Template)",
         "FREEFORM_REPORT": "Laporan Analisa / Evaluasi / Keputusan (.docx + .md)",
-        "STRUCTURED_TEMPLATE": "Draf Template Resmi SOP / SPK (Wajib JSON)",
+        "STRUCTURED_TEMPLATE": "Draf Template Resmi SOP / SPK / Kustom (Wajib JSON)",
     }
     restore_mode = c2.selectbox(
         "Format Hasil Output",
@@ -1126,8 +1286,9 @@ def _render_tab3_restore(paths: AppPaths, store: RelationStore) -> None:
     )
     template_type = c3.selectbox(
         "Skema Template",
-        options=["SOP", "SPK"],
-        index=0 if default_tpl == "SOP" else 1,
+        options=tpl_ids,
+        index=tpl_ids.index(default_tpl),
+        format_func=lambda k: tpl_labels.get(k, k),
         key="restore_template_select",
     )
 
@@ -1141,7 +1302,12 @@ def _render_tab3_restore(paths: AppPaths, store: RelationStore) -> None:
         placeholder="Tempelkan jawaban AI yang masih berisi token seperti [ORG_01], [AMOUNT_01], [DOC_REF_01]...",
     )
 
-    require_json = _resolve_require_json(restore_mode, response_input)
+    require_json = _resolve_require_json(
+        restore_mode,
+        response_input,
+        template_type=template_type,
+        paths=paths,
+    )
 
     if st.button("Periksa Token & Buka Sensor Jawaban AI", type="primary", key="btn_validate_and_restore"):
         val_res = validate_ai_response(
@@ -1292,8 +1458,141 @@ def _render_tab3_restore(paths: AppPaths, store: RelationStore) -> None:
             st.markdown(last_out.unmasked_analysis_markdown)
 
 
+def _render_custom_template_manager(paths: AppPaths) -> None:
+    st.subheader("B. Template Word (.docx) Kustom Perusahaan")
+    st.write(
+        "Unggah file `.docx` ber-kop resmi perusahaan yang memuat tag `{{ nama_field }}`. "
+        "Aplikasi otomatis mendeteksi seluruh variabel (termasuk tabel berulang) tanpa pernah mengirim "
+        "berkas template maupun kop surat asli Anda ke AI Agent eksternal."
+    )
+
+    g_col1, g_col2 = st.columns([1.4, 2.6])
+    g_col1.download_button(
+        "Unduh Contoh Starter Template (.docx)",
+        data=build_starter_custom_template_bytes(),
+        file_name="contoh_template_kustom.docx",
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        use_container_width=True,
+        key="btn_dl_starter_custom_tpl",
+    )
+    with g_col2.expander("Panduan Singkat Menulis Tag Placeholder di Microsoft Word", expanded=False):
+        st.markdown(
+            "- **Isian Teks Tunggal**: ketik `{{ nomor_surat }}`, `{{ tanggal_dokumen }}`, `{{ perihal }}`.\n"
+            "- **Baris Tabel Otomatis**: baris atas `{%tr for item in rincian %}`, baris isi "
+            "`{{ item.uraian }}` | `{{ item.jumlah }}`, baris penutup `{%tr endfor %}`.\n"
+            "- **Paragraf Berulang**: `{%p for pasal in daftar_pasal %}` ... `{{ pasal.isi }}` ... `{%p endfor %}`."
+        )
+
+    uploaded_tpl = st.file_uploader(
+        "Unggah Template Word Perusahaan (.docx)",
+        type=["docx"],
+        key="custom_tpl_uploader",
+    )
+    if uploaded_tpl is not None:
+        raw_bytes = uploaded_tpl.getvalue()
+        try:
+            detected_fields = inspect_docx_template_variables(raw_bytes)
+        except ValueError as exc:
+            st.error(f"Template Word belum dapat didaftarkan: {exc}")
+        else:
+            st.success(
+                f"Berhasil mendeteksi **{len(detected_fields)} variabel placeholder** dari `{uploaded_tpl.name}`!"
+            )
+            default_title = Path(uploaded_tpl.name).stem.replace("_", " ").replace("-", " ").strip().title()
+            with st.form("register_custom_template_form"):
+                tc1, tc2 = st.columns([2, 3])
+                tpl_title = tc1.text_input(
+                    "Nama Tampilan Template",
+                    value=default_title or "Template Kustom",
+                )
+                tpl_desc = tc2.text_input(
+                    "Deskripsi Singkat (opsional)",
+                    placeholder="Contoh: Format resmi Berita Acara Evaluasi Vendor",
+                )
+                st.caption("Pratinjau variabel yang terdeteksi otomatis (sesuaikan label/status wajib bila perlu):")
+                overrides: list[dict[str, Any]] = []
+                for f_idx, fld in enumerate(detected_fields):
+                    fc1, fc2, fc3, fc4 = st.columns([1.8, 1.8, 2.2, 1.0])
+                    fname = str(fld["name"])
+                    ftype = str(fld["type"])
+                    type_badge = ftype
+                    if ftype == "array":
+                        if fld.get("item_fields"):
+                            type_badge = f"array[objek: {', '.join(fld['item_fields'])}]"
+                        else:
+                            type_badge = "array[teks]"
+                    elif ftype == "object" and fld.get("item_fields"):
+                        type_badge = f"objek[{', '.join(fld['item_fields'])}]"
+
+                    fc1.markdown(f"`{{{{ {fname} }}}}`")
+                    fc2.caption(f"Tipe: `{type_badge}`")
+                    lbl_val = fc3.text_input(
+                        f"Label {fname}",
+                        value=str(fld["label"]),
+                        key=f"ctpl_lbl_{uploaded_tpl.name}_{f_idx}_{fname}",
+                        label_visibility="collapsed",
+                    )
+                    req_val = fc4.checkbox(
+                        "Wajib",
+                        value=bool(fld.get("required", True)),
+                        key=f"ctpl_req_{uploaded_tpl.name}_{f_idx}_{fname}",
+                    )
+                    overrides.append(
+                        {
+                            "name": fname,
+                            "label": lbl_val,
+                            "required": req_val,
+                        }
+                    )
+
+                if st.form_submit_button("Simpan & Aktifkan Template Kustom", type="primary"):
+                    try:
+                        _, _, saved_schema = register_custom_template(
+                            paths.custom_templates_dir,
+                            name=tpl_title,
+                            docx_bytes=raw_bytes,
+                            description=tpl_desc,
+                            fields_override=overrides,
+                            overwrite=True,
+                        )
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state["target_template_type"] = str(saved_schema["template_id"])
+                        st.success(
+                            f"Template **{saved_schema['title']}** (`{saved_schema['template_id']}`) siap dipilih "
+                            "di Tab 2 dan Tab 3!"
+                        )
+                        st.rerun()
+
+    custom_list = list_custom_templates(paths.custom_templates_dir)
+    if custom_list:
+        st.markdown("**Daftar Template Kustom Terdaftar di Workspace Ini**")
+        for item in custom_list:
+            tid = str(item["template_id"])
+            with st.container(border=True):
+                cl1, cl2, cl3 = st.columns([3.5, 1.3, 1.0])
+                cl1.markdown(
+                    f"**{item['title']}** (`{tid}`) — **{item['field_count']} variabel**  \n"
+                    f"*{item['description']}*"
+                )
+                field_names = ", ".join(f"`{f['name']}`" for f in item["fields"])
+                cl1.caption(f"Placeholder: {field_names}")
+                if cl2.button("Gunakan di Tab 2/3", key=f"use_ctpl_{tid}", use_container_width=True):
+                    st.session_state["target_template_type"] = tid
+                    st.session_state["managerial_task_mode"] = "DRAFT_DOCUMENT"
+                    st.success(f"Template `{tid}` diaktifkan untuk mode Draf Dokumen.")
+                if cl3.button("Hapus", key=f"del_ctpl_{tid}", use_container_width=True):
+                    delete_custom_template(paths.custom_templates_dir, tid)
+                    if st.session_state.get("target_template_type") == tid:
+                        st.session_state["target_template_type"] = "SOP"
+                    st.rerun()
+    else:
+        st.caption("Belum ada template `.docx` kustom di workspace ini (template standar SOP & SPK tetap aktif).")
+
+
 def _render_tab4_archive_dictionary(paths: AppPaths, store: RelationStore) -> None:
-    st.header("4. Arsip Dokumen, Kamus Istilah & Backup Lokal")
+    st.header("4. Arsip, Template Kustom, Kamus & Workspace")
 
     # Section A: Archive lifecycle
     st.subheader("A. Pengarsipan Dokumen / Data Final")
@@ -1354,8 +1653,11 @@ def _render_tab4_archive_dictionary(paths: AppPaths, store: RelationStore) -> No
         st.info("Belum ada dokumen terdaftar di `relasi.db`.")
 
     st.divider()
-    # Section B: Dictionary & Allowlist Manager
-    st.subheader("B. Pengelola Kamus Istilah (custom_terms.json) & Allowlist")
+    _render_custom_template_manager(paths)
+
+    st.divider()
+    # Section C: Dictionary & Allowlist Manager
+    st.subheader("C. Pengelola Kamus Istilah (custom_terms.json) & Allowlist")
     custom_terms = load_custom_terms(paths.custom_terms_path)
 
     c_dict, c_allow = st.columns(2)
@@ -1411,8 +1713,8 @@ def _render_tab4_archive_dictionary(paths: AppPaths, store: RelationStore) -> No
                     st.rerun()
 
     st.divider()
-    # Section C: Mapping Overview & Backups
-    st.subheader("C. Tabel Pemetaan Deterministik (mapping.json) & Backup")
+    # Section D: Mapping Overview, Backups & Workspace Isolation Management
+    st.subheader("D. Tabel Pemetaan Deterministik (mapping.json), Backup & Kelola Workspace")
     mapping = load_mapping(paths.mapping_path)
     st.caption(
         f"Tanggal Jangkar (`anchor_date`): `{mapping.get('anchor_date') or 'Belum ditentukan'}` | "
@@ -1440,6 +1742,28 @@ def _render_tab4_archive_dictionary(paths: AppPaths, store: RelationStore) -> No
         f"Backup `custom_terms.json.bak`: {'Tersedia' if ct_bak.exists() else 'Belum ada (dibuat saat pembaruan)'}"
     )
 
+    if paths.workspace_slug != DEFAULT_WORKSPACE_SLUG:
+        st.divider()
+        with st.expander(f"Zona Kelola Workspace Kasus (`{paths.workspace_slug}`)", expanded=False):
+            st.warning(
+                f"Menghapus workspace `{paths.workspace_slug}` akan menghapus seluruh dokumen, tabel relasi, "
+                "template kustom, dan `mapping.json` khusus di dalam workspace kasus ini. "
+                "Workspace Utama (`default`) dan workspace lain tidak akan terpengaruh."
+            )
+            confirm_del = st.checkbox(
+                f"Saya yakin ingin menghapus permanen workspace '{paths.workspace_slug}'",
+                key=f"chk_del_ws_{paths.workspace_slug}",
+            )
+            if st.button(
+                f"Hapus Workspace '{paths.workspace_slug}'",
+                disabled=not confirm_del,
+                key=f"btn_del_ws_{paths.workspace_slug}",
+            ):
+                delete_workspace(paths.workspace_slug)
+                st.session_state["active_workspace"] = DEFAULT_WORKSPACE_SLUG
+                _reset_workspace_transient_state()
+                st.rerun()
+
 
 def main() -> None:
     st.set_page_config(
@@ -1448,7 +1772,14 @@ def main() -> None:
         initial_sidebar_state="expanded",
     )
 
-    paths = get_paths(init=True)
+    workspaces = list_workspaces()
+    known_ws = {str(w["slug"]) for w in workspaces}
+    active_ws = st.session_state.get("active_workspace") or get_active_workspace_slug()
+    if active_ws not in known_ws:
+        active_ws = DEFAULT_WORKSPACE_SLUG
+    st.session_state["active_workspace"] = active_ws
+
+    paths = get_paths(init=True, workspace=active_ws)
     tpl_results = _ensure_templates_ready(paths)
     store = RelationStore(paths.relasi_db_path)
 
@@ -1459,7 +1790,7 @@ def main() -> None:
             "1. Unggah Data & Relasi",
             "2. Tanya Agent & Review",
             "3. Restore & Laporan Keputusan",
-            "4. Arsip & Kamus",
+            "4. Arsip, Template & Kamus",
         ]
     )
 

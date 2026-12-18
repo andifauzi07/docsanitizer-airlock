@@ -1,6 +1,6 @@
-# DocSanitizer Airlock v2.0
+# DocSanitizer Airlock v2.1
 
-**Plug-and-Play Local-First Managerial Data, Evaluation & Decision Airlock** — aplikasi desktop/web lokal berbasis Python & Streamlit bagi **manajer dan pimpinan operasional** untuk mengunggah banyak dokumen serta tabel data (`.xlsx`, `.csv`, `.tsv`, `.docx`, `.pdf`, `.md`, `.txt`), menghubungkan keterkaitan antar-dokumen secara otomatis, dan meminta AI Agent (**Claude**, **ChatGPT**, **Codex**, **Antigravity**) menarik data, mengevaluasi kinerja/SLA, serta menyusun rekomendasi keputusan **tanpa pernah membocorkan nama perusahaan, nama orang, nominal kontrak, maupun PII asli keluar dari komputer lokal**.
+**Plug-and-Play Local-First Managerial Data, Evaluation & Decision Airlock** — aplikasi desktop/web lokal berbasis Python & Streamlit bagi **manajer dan pimpinan operasional** untuk mengunggah banyak dokumen serta tabel data (`.xlsx`, `.csv`, `.tsv`, `.docx`, `.pdf`, `.md`, `.txt`), mengisolasi data per kasus/divisi (**Workspace Isolation**), mengunggah template Word (`.docx`) resmi perusahaan sendiri, menghubungkan keterkaitan antar-dokumen secara otomatis, dan meminta AI Agent (**Claude**, **ChatGPT**, **Codex**, **Antigravity**) menarik data, mengevaluasi kinerja/SLA, serta menyusun draf dokumen/rekomendasi keputusan **tanpa pernah membocorkan nama perusahaan, nama orang, kop surat, nominal kontrak, maupun PII asli keluar dari komputer lokal**.
 
 ---
 
@@ -40,15 +40,32 @@ python launch.py --check
   2. **Tarik, Rekap & Bandingkan Data** (ekstraksi angka & tabel perbandingan lintas dokumen),
   3. **Rekomendasi & Matriks Keputusan Manajerial** (perbandingan Opsi A/B/C, risiko, implikasi biaya, & rencana tindak lanjut),
   4. **Pertanyaan Lanjutan Cepat** (diskusi lanjutan atas paket dokumen yang sudah dilampirkan),
-  5. **Analisa + Buat Draf Dokumen Resmi (`.docx`)** (`SOP` / `SPK` terstruktur).
+  5. **Analisa + Buat Draf Dokumen Resmi (`.docx`)** (`SOP` / `SPK` standar maupun **Template `.docx` Kustom Perusahaan**).
 - **Ketik pertanyaan secara alami** (boleh menyebut nama PT, kode kontrak, atau nominal Rupiah asli — sistem **otomatis menyamarkan pertanyaan Anda** menjadi token yang cocok dengan isi paket dokumen!).
 - Gunakan tombol **Sensor Cepat 1-Klik** jika ada kandidat nama PT/orang atau angka peringatan yang ingin ikut disamarkan, lalu klik **Salin Gabungan (Prompt + Paket Data Bersih)** dan tempel (`Ctrl+V`) ke AI Agent favorit Anda.
 
 ### Langkah 3 — Buka Sensor Jawaban AI & Unduh Laporan Keputusan Word `.docx` (Tab 3)
 - Tempel jawaban dari AI Agent (baik berupa laporan tabel bebas, matriks keputusan, maupun payload JSON draf).
 - Aplikasi memvalidasi keutuhan seluruh token (dilengkapi perbaikan 1-klik bila AI salah mengetik token), memulihkan seluruh nama perusahaan, nominal Rupiah, tanggal, dan kode dokumen asli, lalu menyediakan unduhan 1-klik:
-  - **Laporan Keputusan / Evaluasi Word (`*_laporan_keputusan.docx`)** lengkap dengan heading dan tabel Word terformat (atau draf template resmi `*_draft.docx` untuk mode SOP/SPK),
+  - **Laporan Keputusan / Evaluasi Word (`*_laporan_keputusan.docx`)** lengkap dengan heading dan tabel Word terformat, atau **Draf Ber-Kop Resmi (`*_draft.docx`)** sesuai template `SOP`/`SPK`/Kustom perusahaan Anda,
   - **Ringkasan Markdown (`*_analisa.md`)**.
+
+---
+
+## Fitur Baru v2.1: Workspace / Case Isolation & Custom Template (`.docx`)
+
+### 1. Isolasi Kasus / Divisi (`Workspace / Case Isolation`)
+- Pilih atau buat workspace baru langsung dari panel kiri (**Kasus / Workspace Aktif** -> **+ Buat Kasus / Workspace Baru**), misalnya `Audit Logistik Q2` atau `Divisi Legal`.
+- Setiap workspace memiliki `inbox/`, `arsip/`, `relasi.db`, `mapping.json`, `staging/`, dan `output/` yang **100% terpisah** sehingga token maupun dokumen antar-proyek tidak saling tercampur.
+- Saat membuat workspace baru, Anda dapat menyalin **kamus istilah (`custom_terms.json`)** dan **template `.docx` kustom** dari workspace sebelumnya tanpa menyalin `mapping.json` maupun dokumen mentah.
+
+### 2. Custom Template Word (`.docx`) Perusahaan dengan Auto-Schema
+- Buka **Tab 4 -> B. Template Word (`.docx`) Kustom Perusahaan** (tersedia tombol **Unduh Contoh Starter Template `.docx`** siap edit).
+- Tambahkan tag placeholder di Microsoft Word / LibreOffice Writer:
+  - Isian tunggal: `{{ nomor_surat }}`, `{{ tanggal_dokumen }}`, `{{ pihak_terkait }}`
+  - Baris tabel berulang: `{%tr for item in rincian %}` ... `{{ item.uraian }}` ... `{%tr endfor %}`
+  - Paragraf berulang: `{%p for pasal in daftar_pasal %}` ... `{{ pasal.isi }}` ... `{%p endfor %}`
+- Saat diunggah, mesin inspeksi AST Jinja2 otomatis mendeteksi seluruh variabel di body, tabel, header, dan footer, membuat `.schema.json` di folder lokal workspace (`config/custom_templates/`), dan langsung menghadirkannya di pilihan template **Tab 2** & **Tab 3** tanpa pernah mengirim file kop surat `.docx` Anda ke AI eksternal.
 
 ---
 
@@ -63,17 +80,18 @@ docsanitizer-airlock/
 ├── launch_app.sh                       # Peluncur 1-klik Linux
 ├── PRD.md                              # Product Requirements Document
 ├── pyproject.toml & requirements.txt   # Konfigurasi proyek, dependensi, & aturan Ruff
+├── docs/                               # Technical Spec (SPEC.md) & QA_CHECKLIST.md
 ├── src/
-│   ├── paths.py                        # Isolasi DOCSANITIZER_DATA_DIR & atomic write (.bak)
+│   ├── paths.py                        # Isolasi DOCSANITIZER_DATA_DIR, multi-workspace & atomic write (.bak)
 │   ├── extractor.py                    # Ekstraktor .docx, .pdf, .xlsx, .csv, .tsv, .md, .txt
 │   ├── relations.py                    # Graf relasi SQLite dua arah & siklus arsip
 │   ├── auto_relations.py               # Penemuan relasi dokumen otomatis & diagram Mermaid
 │   ├── sanitize.py                     # Mesin sanitasi deterministik 2 lapis & mapping.json
 │   ├── bundle.py                       # Perakitan paket konteks lintas dokumen (1-hop / 2-hop)
 │   ├── review_renderer.py              # Pratinjau Markdown Review HTML-safe & deteksi kandidat 1-klik
-│   ├── prompt_builder.py               # 5 Mode Tugas Manajerial & sanitasi otomatis pertanyaan
+│   ├── prompt_builder.py               # 5 Mode Tugas Manajerial & sanitasi otomatis pertanyaan/skema
 │   ├── restore.py                      # Validasi token, unmasking, render docxtpl & laporan Word .docx
-│   ├── template_schema.py              # Generator & validator template standar SOP/SPK
+│   ├── template_schema.py              # AST inspector, custom .docx template registry & validator SOP/SPK
 │   └── demo_seed.py                    # Generator kasus contoh manajerial 1-klik (SOP + SPK + Excel KPI)
 ├── templates/                          # Master template_sop.docx, template_spk.docx & *.schema.json
 ├── openspec/                           # Spesifikasi hidup & aturan arsitektur (OpenSpec)

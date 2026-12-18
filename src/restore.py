@@ -265,24 +265,29 @@ def check_token_integrity(
     return issues
 
 
-def detect_response_has_json_payload(response_text: str) -> bool:
+def detect_response_has_json_payload(
+    response_text: str,
+    *,
+    expected_fields: set[str] | None = None,
+) -> bool:
     """Return True if pasted AI response appears to include a structured JSON draft payload."""
     text = response_text.strip()
     if not text:
         return False
     if PAYLOAD_HEADING_RE.search(text):
         return True
+    known_keys = {"nomor_dokumen", "judul", "tujuan", "pihak_pertama", "prosedur"}
+    if expected_fields:
+        known_keys = known_keys | {str(k) for k in expected_fields}
     for match in reversed(list(JSON_FENCE_RE.finditer(text))):
         candidate = normalize_token_escapes(match.group(1).strip())
         try:
             parsed = json.loads(candidate)
-            if isinstance(parsed, dict) and any(
-                k in parsed for k in ("nomor_dokumen", "judul", "tujuan", "pihak_pertama", "prosedur")
-            ):
+            if isinstance(parsed, dict) and any(k in parsed for k in known_keys):
                 return True
         except json.JSONDecodeError:
             # Even broken JSON under a json fence was likely intended as a JSON payload
-            if '"nomor_dokumen"' in candidate or '"judul"' in candidate:
+            if any(f'"{k}"' in candidate for k in known_keys):
                 return True
     return False
 
@@ -335,7 +340,11 @@ def validate_ai_response(
             ],
         )
 
-    _, schema = load_schema_for_type(template_type, paths.templates_dir)
+    _, schema = load_schema_for_type(
+        template_type,
+        paths.templates_dir,
+        custom_templates_dir=paths.custom_templates_dir,
+    )
     schema_errors = validate_payload_against_schema(payload, schema)
     if schema_errors or not isinstance(payload, dict):
         return ResponseValidationResult(
@@ -627,7 +636,11 @@ def restore_and_render_outputs(
         )
 
     unmasked_payload = unmask_payload(validation.payload, mapping)
-    docx_template_path, _ = load_schema_for_type(template_type, paths.templates_dir)
+    docx_template_path, _ = load_schema_for_type(
+        template_type,
+        paths.templates_dir,
+        custom_templates_dir=paths.custom_templates_dir,
+    )
     doc_tpl = DocxTemplate(str(docx_template_path))
     doc_tpl.render(_xml_safe_context(unmasked_payload), autoescape=True)
 
