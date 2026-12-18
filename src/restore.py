@@ -6,9 +6,12 @@ import difflib
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
+from docx import Document
+from docx.shared import Inches, Pt
 from docxtpl import DocxTemplate
 
 from src.paths import AppPaths, atomic_write_text
@@ -57,6 +60,7 @@ class ResponseValidationResult:
     schema_errors: list[str] = field(default_factory=list)
     token_issues: list[TokenIntegrityIssue] = field(default_factory=list)
     general_errors: list[str] = field(default_factory=list)
+    mode: str = "STRUCTURED_TEMPLATE"
 
 
 @dataclass
@@ -261,13 +265,56 @@ def check_token_integrity(
     return issues
 
 
+def detect_response_has_json_payload(response_text: str) -> bool:
+    """Return True if pasted AI response appears to include a structured JSON draft payload."""
+    text = response_text.strip()
+    if not text:
+        return False
+    if PAYLOAD_HEADING_RE.search(text):
+        return True
+    for match in reversed(list(JSON_FENCE_RE.finditer(text))):
+        candidate = normalize_token_escapes(match.group(1).strip())
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict) and any(
+                k in parsed for k in ("nomor_dokumen", "judul", "tujuan", "pihak_pertama", "prosedur")
+            ):
+                return True
+        except json.JSONDecodeError:
+            # Even broken JSON under a json fence was likely intended as a JSON payload
+            if '"nomor_dokumen"' in candidate or '"judul"' in candidate:
+                return True
+    return False
+
+
 def validate_ai_response(
     response_text: str,
     *,
-    template_type: str,
+    template_type: str = "SOP",
     paths: AppPaths,
+    require_json_payload: bool = True,
 ) -> ResponseValidationResult:
-    """Split, parse JSON, validate template schema, and verify token integrity before unmasking."""
+    """Validate AI response (either structured JSON template mode or freeform managerial report mode)."""
+    if not require_json_payload:
+        text = response_text.strip()
+        if not text:
+            return ResponseValidationResult(
+                is_valid=False,
+                general_errors=["Respons AI kosong. Tempelkan respons analisa/evaluasi dari AI Agent terlebih dahulu."],
+                mode="FREEFORM_REPORT",
+            )
+        analysis_clean = ANALYSIS_HEADING_RE.sub("", text).strip()
+        analysis_norm = normalize_token_escapes(analysis_clean)
+        mapping = load_mapping(paths.mapping_path)
+        token_issues = check_token_integrity(analysis_norm, {}, mapping)
+        return ResponseValidationResult(
+            is_valid=(len(token_issues) == 0),
+            analysis_markdown=analysis_norm,
+            payload={},
+            token_issues=token_issues,
+            mode="FREEFORM_REPORT",
+        )
+
     try:
         analysis_raw, json_raw = split_ai_response(response_text)
     except ValueError as exc:
@@ -364,18 +411,186 @@ def _xml_safe_context(value: Any) -> Any:
     return value
 
 
+_INLINE_BOLD_CODE_RE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")
+_MD_HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+_MD_BULLET_RE = re.compile(r"^\s*[-*+]\s+(.+?)\s*$")
+_MD_NUMBERED_RE = re.compile(r"^\s*\d+[.)]\s+(.+?)\s*$")
+_MD_TABLE_SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
+
+
+def _append_formatted_runs(paragraph: Any, text: str) -> None:
+    parts = _INLINE_BOLD_CODE_RE.split(text)
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("**") and part.endswith("**") and len(part) > 4:
+            run = paragraph.add_run(part[2:-2])
+            run.bold = True
+        elif part.startswith("`") and part.endswith("`") and len(part) > 2:
+            run = paragraph.add_run(part[1:-1])
+            run.font.name = "Consolas"
+        else:
+            paragraph.add_run(part)
+
+
+def _split_md_table_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    cells = [cell.replace("\\|", "|").replace("<br>", "\n").strip() for cell in stripped.split("|")]
+    return cells
+
+
+def _is_md_table_delimiter(line: str) -> bool:
+    if "|" not in line:
+        return False
+    cells = _split_md_table_row(line)
+    return bool(cells) and all(_MD_TABLE_SEP_CELL_RE.match(c.strip()) for c in cells if c.strip() != "") and any(
+        c.strip() for c in cells
+    )
+
+
+def render_markdown_report_docx(
+    markdown_text: str,
+    output_path: Path | str,
+    *,
+    doc_id: str,
+    report_title: str = "LAPORAN ANALISA, EVALUASI & KEPUTUSAN MANAJERIAL",
+) -> Path:
+    """Render an unmasked Markdown analysis/decision report (including tables) into a formatted Word .docx."""
+    doc = Document()
+    for section in doc.sections:
+        section.top_margin = Inches(0.8)
+        section.bottom_margin = Inches(0.8)
+        section.left_margin = Inches(0.85)
+        section.right_margin = Inches(0.85)
+        section.header.paragraphs[0].text = "LAPORAN EVALUASI & KEPUTUSAN MANAJERIAL — DOCSANITIZER AIRLOCK"
+
+    normal_style = doc.styles["Normal"]
+    normal_style.font.name = "Calibri"
+    normal_style.font.size = Pt(10.5)
+
+    doc.add_heading(report_title, level=1)
+    meta_tbl = doc.add_table(rows=2, cols=2)
+    meta_tbl.style = "Table Grid"
+    meta_tbl.rows[0].cells[0].paragraphs[0].add_run("Referensi Dokumen / Paket").bold = True
+    meta_tbl.rows[0].cells[1].paragraphs[0].add_run(doc_id)
+    meta_tbl.rows[1].cells[0].paragraphs[0].add_run("Tanggal Pembuatan Laporan").bold = True
+    meta_tbl.rows[1].cells[1].paragraphs[0].add_run(date.today().isoformat())
+    doc.add_paragraph()
+
+    lines = markdown_text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    idx = 0
+    in_code_block = False
+    code_lines: list[str] = []
+
+    while idx < len(lines):
+        line = lines[idx]
+        stripped = line.strip()
+
+        if stripped.startswith("```"):
+            if in_code_block:
+                p = doc.add_paragraph()
+                r = p.add_run("\n".join(code_lines))
+                r.font.name = "Consolas"
+                r.font.size = Pt(9.5)
+                code_lines = []
+                in_code_block = False
+            else:
+                in_code_block = True
+            idx += 1
+            continue
+
+        if in_code_block:
+            code_lines.append(line)
+            idx += 1
+            continue
+
+        if not stripped or stripped in ("---", "***", "___"):
+            idx += 1
+            continue
+
+        # Markdown Table detection
+        if "|" in line and idx + 1 < len(lines) and _is_md_table_delimiter(lines[idx + 1]):
+            header_cells = _split_md_table_row(line)
+            col_count = max(1, len(header_cells))
+            body_rows: list[list[str]] = []
+            idx += 2
+            while idx < len(lines) and "|" in lines[idx] and lines[idx].strip():
+                row_cells = _split_md_table_row(lines[idx])
+                while len(row_cells) < col_count:
+                    row_cells.append("")
+                body_rows.append(row_cells[:col_count])
+                idx += 1
+
+            word_tbl = doc.add_table(rows=1 + len(body_rows), cols=col_count)
+            word_tbl.style = "Table Grid"
+            for c_i, h_text in enumerate(header_cells[:col_count]):
+                p_cell = word_tbl.rows[0].cells[c_i].paragraphs[0]
+                run = p_cell.add_run(h_text.replace("**", ""))
+                run.bold = True
+                run.font.size = Pt(10)
+            for r_i, b_row in enumerate(body_rows, start=1):
+                for c_i, cell_val in enumerate(b_row):
+                    p_cell = word_tbl.rows[r_i].cells[c_i].paragraphs[0]
+                    _append_formatted_runs(p_cell, cell_val)
+            doc.add_paragraph()
+            continue
+
+        heading_m = _MD_HEADING_RE.match(stripped)
+        if heading_m:
+            level = min(4, max(2, len(heading_m.group(1)) + 1))
+            doc.add_heading(heading_m.group(2).replace("**", ""), level=level)
+            idx += 1
+            continue
+
+        bullet_m = _MD_BULLET_RE.match(line)
+        if bullet_m:
+            p = doc.add_paragraph(style="List Bullet")
+            _append_formatted_runs(p, bullet_m.group(1))
+            idx += 1
+            continue
+
+        num_m = _MD_NUMBERED_RE.match(line)
+        if num_m:
+            p = doc.add_paragraph(style="List Number")
+            _append_formatted_runs(p, num_m.group(1))
+            idx += 1
+            continue
+
+        if stripped.startswith(">"):
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Inches(0.3)
+            _append_formatted_runs(p, stripped.lstrip(">").strip())
+            idx += 1
+            continue
+
+        p = doc.add_paragraph()
+        _append_formatted_runs(p, stripped)
+        idx += 1
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out))
+    return out
+
+
 def restore_and_render_outputs(
     response_text: str,
     *,
     doc_id: str,
-    template_type: str,
+    template_type: str = "SOP",
     paths: AppPaths,
+    require_json_payload: bool = True,
 ) -> RestorationOutput:
-    """Validate response, unmask analysis & JSON payload, and render output/*_analisa.md and *_draft.docx."""
+    """Validate response, unmask tokens, and render output/*_analisa.md plus Word .docx."""
     validation = validate_ai_response(
         response_text,
         template_type=template_type,
         paths=paths,
+        require_json_payload=require_json_payload,
     )
     if not validation.is_valid or validation.payload is None:
         details = validation.general_errors + validation.schema_errors
@@ -386,22 +601,37 @@ def restore_and_render_outputs(
 
     mapping = load_mapping(paths.mapping_path)
     unmasked_analysis = unmask_text(validation.analysis_markdown, mapping)
-    unmasked_payload = unmask_payload(validation.payload, mapping)
-
-    docx_template_path, _ = load_schema_for_type(template_type, paths.templates_dir)
-    doc_tpl = DocxTemplate(str(docx_template_path))
-    doc_tpl.render(_xml_safe_context(unmasked_payload), autoescape=True)
-
     safe_id = _sanitize_doc_id_filename(doc_id)
-    analysis_out = paths.output_dir / f"{safe_id}_analisa.md"
-    draft_docx_out = paths.output_dir / f"{safe_id}_draft.docx"
+    unmasked_doc_title = unmask_text(doc_id, mapping)
 
+    analysis_out = paths.output_dir / f"{safe_id}_analisa.md"
     analysis_content = (
-        f"# Hasil Analisa Dokumen: {unmask_text(doc_id, mapping)}\n\n"
+        f"# Hasil Analisa Dokumen: {unmasked_doc_title}\n\n"
         f"{unmasked_analysis.strip()}\n"
     )
     atomic_write_text(analysis_out, analysis_content, create_backup=False)
 
+    if not require_json_payload:
+        report_docx_out = paths.output_dir / f"{safe_id}_laporan_keputusan.docx"
+        render_markdown_report_docx(
+            unmasked_analysis,
+            report_docx_out,
+            doc_id=unmasked_doc_title,
+        )
+        return RestorationOutput(
+            doc_id=doc_id,
+            analysis_md_path=analysis_out,
+            draft_docx_path=report_docx_out,
+            unmasked_analysis_markdown=analysis_content,
+            unmasked_payload={},
+        )
+
+    unmasked_payload = unmask_payload(validation.payload, mapping)
+    docx_template_path, _ = load_schema_for_type(template_type, paths.templates_dir)
+    doc_tpl = DocxTemplate(str(docx_template_path))
+    doc_tpl.render(_xml_safe_context(unmasked_payload), autoescape=True)
+
+    draft_docx_out = paths.output_dir / f"{safe_id}_draft.docx"
     draft_docx_out.parent.mkdir(parents=True, exist_ok=True)
     doc_tpl.save(str(draft_docx_out))
 

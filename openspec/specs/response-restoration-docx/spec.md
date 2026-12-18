@@ -38,3 +38,10 @@ Sistem MUST mengembalikan seluruh token valid di dalam struktur JSON yang sudah 
 #### Scenario: Validated payload produces unmasked analysis and _draft DOCX
 - **WHEN** validasi skema dan integritas token berhasil diselesaikan
 - **THEN** sistem menulis file analisa Markdown ter-unmask dan file draf DOCX berakhiran `_draft` di direktori output lokal menggunakan template standar generik yang dipilih
+
+### Requirement: Universal restoration and Word executive report generation for managerial responses
+Sistem MUST mendukung validasi integritas token, perbaikan token satu klik, de-sanitasi nilai asli, serta pembuatan dokumen laporan Word (`.docx`) terformat lengkap dengan tabel perbandingan untuk respons AI mode analisa/data/keputusan manajerial yang tidak menyertakan blok `PAYLOAD_JSON`.
+
+#### Scenario: Freeform AI decision matrix with Markdown tables renders to unmasked Word report
+- **WHEN** manajer menempelkan respons evaluasi atau matriks keputusan dari AI Agent yang memuat tabel Markdown dan token pseudonim tanpa blok `PAYLOAD_JSON`
+- **THEN** sistem memeriksa keutuhan seluruh token, memulihkan seluruh token ke nama/angka asli, menyimpan ringkasan Markdown ter-unmask, dan merender dokumen Word `*_laporan_keputusan.docx` yang memuat heading serta tabel Word terformat

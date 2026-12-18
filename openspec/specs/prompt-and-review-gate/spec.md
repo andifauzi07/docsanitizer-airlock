@@ -46,3 +46,10 @@ Sistem MUST menghasilkan file paket bersih dan file prompt terstruktur untuk mod
 #### Scenario: Attachment export provides short prompt and downloadable clean bundle file
 - **WHEN** pengguna memilih alur lampiran file di gerbang tinjauan
 - **THEN** sistem menyediakan salinan prompt terstruktur ringkas sekaligus akses unduh atau lokasi langsung file paket bersih di direktori staging lokal
+
+### Requirement: Managerial task modes and automatic question sanitization
+Sistem MUST menyediakan mode tugas manajerial siap pakai (*Tarik & Bandingkan Data*, *Evaluasi Kinerja & Kepatuhan*, *Rekomendasi & Matriks Keputusan*, *Pertanyaan Lanjutan Cepat*, serta *Analisa + Draf Dokumen*), dan MUST secara otomatis menyamarkan entitas sensitif yang diketik manajer di dalam kolom pertanyaan/instruksi menggunakan kamus dan tabel pemetaan aktif sebelum digabungkan ke prompt keluar.
+
+#### Scenario: Manager question containing real vendor name and contract amount is auto-sanitized
+- **WHEN** manajer mengetik pertanyaan dalam bahasa alami yang menyebut nama perusahaan asli, kode dokumen terdaftar, atau nominal Rupiah pada mode evaluasi maupun tarik data
+- **THEN** sistem mengganti entitas tersebut menjadi token pseudonim yang konsisten dengan isi paket dokumen sehingga pertanyaan tetap terhubung ke data tanpa membocorkan identitas asli ke AI Agent
