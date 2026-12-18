@@ -15,7 +15,6 @@ import streamlit.components.v1 as components
 from src.bundle import BundleAssemblyResult, assemble_sanitized_bundle
 from src.extractor import ExtractionError, ScannedPdfError, extract_document
 from src.paths import (
-    APP_ROOT,
     TOKEN_CATEGORIES,
     AppPaths,
     atomic_write_bytes,

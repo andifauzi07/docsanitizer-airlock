@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from src.paths import (
-    DEFAULT_CUSTOM_TERMS,
     TOKEN_CATEGORIES,
     atomic_write_json,
     default_mapping_data,

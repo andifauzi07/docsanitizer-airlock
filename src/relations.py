@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any
 
 from src.extractor import extract_document
 from src.paths import AppPaths, atomic_write_text
@@ -18,7 +19,7 @@ _UNSET = object()
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _sanitize_filename_part(value: str) -> str:
@@ -179,9 +180,9 @@ class RelationStore:
         self,
         doc_id: str,
         *,
-        prev_doc_id: str | None | object = _UNSET,
-        next_doc_id: str | None | object = _UNSET,
-        ref_docs: list[str] | None | object = _UNSET,
+        prev_doc_id: str | object | None = _UNSET,
+        next_doc_id: str | object | None = _UNSET,
+        ref_docs: list[str] | object | None = _UNSET,
     ) -> dict[str, Any]:
         """Update prev/next (bidirectional NEXT edge) and REF edges for doc_id."""
         clean_id = doc_id.strip()

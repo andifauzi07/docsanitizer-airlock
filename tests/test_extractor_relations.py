@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pymupdf
@@ -131,7 +130,7 @@ def test_pdf_scan_image_only_is_rejected_early(tmp_path: Path) -> None:
 
     try:
         extract_document(pdf_path)
-        assert False, "Expected ScannedPdfError"
+        raise AssertionError("Expected ScannedPdfError")
     except ScannedPdfError as exc:
         msg = str(exc).lower()
         assert "scan" in msg

@@ -1,32 +1,37 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  Project: DocSanitizer Airlock — Local-First Privacy Gateway for SOP/SPK documents.
+  Tech stack: Python >= 3.11, Streamlit (4-tab local web UI), PyMuPDF (fitz), python-docx, docxtpl, SQLite3, pytest, Ruff.
+  Security & Privacy Invariants:
+    - Zero outbound network calls from application runtime (100% offline/local airlock).
+    - Raw documents, mapping tables (config/mapping.json), custom dictionaries (config/custom_terms.json), and SQLite DB (config/relasi.db) MUST remain local and ignored by Git.
+    - All persistent JSON state updates MUST use atomic writes with .bak backup via src/paths.py.
+    - Sanitization MUST remain non-destructive, deterministic, and span-based so tokens remain reversible during restoration.
+  Workflow & Conventions:
+    - Conventional Commits (feat, fix, docs, test, refactor, chore, ci).
+    - Atomic PRs backed by deterministic automated verification (ruff check + pytest).
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - Keep proposals under 500 words with a clear Problem and MVP boundary
+    - Always include an explicit "Non-goals" section
+    - State any impact on local-first privacy or token determinism
+  specs:
+    - Express every normative requirement with testable WHEN / THEN scenarios
+    - Cover both happy-path and malformed/adversarial document edge cases
+  tasks:
+    - Break work into atomic, independently testable chunks suitable for small PRs
+    - Include unit or integration test tasks alongside every functional change
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+operations:
+  apply:
+    guidance:
+      - Run `ruff check .` and `pytest` locally before declaring any task complete
+      - Never hardcode real PII, client names, or credentials in source or test fixtures
+  verify:
+    guidance:
+      - Provide concrete test and lint execution evidence rather than narrative claims
+  archive:
+    guidance:
+      - Sync updated specs cleanly and summarize verified behavior before archiving

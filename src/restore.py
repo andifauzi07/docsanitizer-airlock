@@ -87,10 +87,8 @@ def _extract_last_balanced_json_object(text: str) -> tuple[str, int, int] | None
     """Find the last balanced {...} JSON object slice in text as a fallback."""
     last_end = text.rfind("}")
     while last_end != -1:
-        depth = 0
         in_str = False
         escape = False
-        start_candidate = -1
         # Scan backwards? Scanning forward up to last_end is safer for string escapes
         idx = 0
         candidate_spans: list[tuple[int, int]] = []
