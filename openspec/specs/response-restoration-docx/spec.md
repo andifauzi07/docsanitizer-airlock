@@ -45,3 +45,14 @@ Sistem MUST mendukung validasi integritas token, perbaikan token satu klik, de-s
 #### Scenario: Freeform AI decision matrix with Markdown tables renders to unmasked Word report
 - **WHEN** manajer menempelkan respons evaluasi atau matriks keputusan dari AI Agent yang memuat tabel Markdown dan token pseudonim tanpa blok `PAYLOAD_JSON`
 - **THEN** sistem memeriksa keutuhan seluruh token, memulihkan seluruh token ke nama/angka asli, menyimpan ringkasan Markdown ter-unmask, dan merender dokumen Word `*_laporan_keputusan.docx` yang memuat heading serta tabel Word terformat
+
+### Requirement: Custom company DOCX template upload and automatic Jinja2 AST schema generation
+Sistem MUST mengizinkan pengguna mengunggah template Word (`.docx`) perusahaan ke penyimpanan lokal workspace, menginspeksi AST Jinja2 pada body, tabel, header, dan footer dokumen untuk menghasilkan skema JSON otomatis (mencakup variabel skalar, objek bertingkat, serta loop tabel/paragraf), dan merender draf `*_draft.docx` ter-unmask menggunakan template kustom tersebut tanpa pernah mengirimkan berkas `.docx` asli ke AI Agent eksternal.
+
+#### Scenario: Valid custom DOCX template with scalar fields and table loops auto-generates schema and renders unmasked draft
+- **WHEN** pengguna mengunggah file `.docx` ber-kop perusahaan yang berisi placeholder skalar `{{ ... }}` dan loop baris tabel `{%tr for ... %}` lalu menempelkan respons JSON ter-token dari AI Agent
+- **THEN** sistem mendeteksi seluruh variabel secara otomatis ke dalam `.schema.json` lokal, memvalidasi payload dan integritas token, lalu menghasilkan `*_draft.docx` dengan nilai asli terpulihkan di atas tata letak template perusahaan
+
+#### Scenario: Malformed DOCX or broken Jinja2 tag syntax is rejected cleanly
+- **WHEN** pengguna mengunggah file bukan `.docx`, dokumen Word tanpa placeholder Jinja2, atau dokumen dengan tag Jinja2 yang tidak ditutup dengan benar
+- **THEN** sistem menolak pendaftaran template dan menampilkan pesan kesalahan bahasa Indonesia yang spesifik tanpa menghentikan jalannya aplikasi

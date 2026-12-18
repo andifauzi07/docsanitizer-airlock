@@ -25,6 +25,7 @@ inbox/
 arsip/
 staging/
 output/
+workspaces/
 
 # Exclude all runtime/sensitive files in /config/ (custom_terms.json, mapping.json,
 # relasi.db, extracted/, backups, temp files) while keeping *.example.json tracked.

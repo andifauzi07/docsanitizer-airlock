@@ -53,3 +53,7 @@ Sistem MUST menyediakan mode tugas manajerial siap pakai (*Tarik & Bandingkan Da
 #### Scenario: Manager question containing real vendor name and contract amount is auto-sanitized
 - **WHEN** manajer mengetik pertanyaan dalam bahasa alami yang menyebut nama perusahaan asli, kode dokumen terdaftar, atau nominal Rupiah pada mode evaluasi maupun tarik data
 - **THEN** sistem mengganti entitas tersebut menjadi token pseudonim yang konsisten dengan isi paket dokumen sehingga pertanyaan tetap terhubung ke data tanpa membocorkan identitas asli ke AI Agent
+
+#### Scenario: Custom template metadata containing organization names is sanitized before building external AI prompt
+- **WHEN** manajer memilih template Word (`.docx`) kustom perusahaan yang judul atau deskripsi skemanya memuat nama organisasi terdaftar di kamus/pemetaan pada mode *Analisa + Draf Dokumen*
+- **THEN** sistem menyamarkan nama organisasi pada metadata judul dan deskripsi skema menjadi token pseudonim sebelum merakit prompt untuk AI Agent eksternal

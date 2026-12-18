@@ -91,6 +91,9 @@ def _build_json_skeleton(schema: dict[str, Any]) -> dict[str, Any]:
                 skeleton[name] = [{sub: f"<{sub}>" for sub in item_fields}]
             else:
                 skeleton[name] = ["<isi item>"]
+        elif ftype == "object":
+            item_fields = [str(k) for k in field.get("item_fields", [])]
+            skeleton[name] = {sub: f"<{sub}>" for sub in item_fields} if item_fields else {"kunci": "<isi>"}
         else:
             skeleton[name] = f"<isi {name} atau [PERLU DIISI MANUAL]>"
     return skeleton
@@ -273,6 +276,8 @@ def build_analysis_and_draft_prompt(
         extra = ""
         if ftype == "array" and field.get("item_fields"):
             extra = f" | Kunci tiap objek: {', '.join(field['item_fields'])}"
+        elif ftype == "object" and field.get("item_fields"):
+            extra = f" | Kunci objek: {', '.join(field['item_fields'])}"
         fields_desc_lines.append(f"- `{name}` ({ftype}, {req}{extra}): {desc}")
 
     skeleton_json = json.dumps(_build_json_skeleton(schema), indent=2, ensure_ascii=False)
@@ -281,9 +286,10 @@ def build_analysis_and_draft_prompt(
         if user_objective.strip()
         else ""
     )
+    doc_label = str(schema.get("title") or template_type)
 
-    prompt = f"""Anda adalah asisten analis hukum, operasional, dan penyusun dokumen perusahaan ({template_type.upper()}).
-Tugas Anda dalam mode **Analisa + Draf Baru** adalah menganalisis paket dokumen ter-sanitasi yang diberikan dan menyusun payload draf dokumen baru bertipe **{schema.get('title', template_type)}**.
+    prompt = f"""Anda adalah asisten analis hukum, operasional, dan penyusun dokumen perusahaan ({doc_label}).
+Tugas Anda dalam mode **Analisa + Draf Baru** adalah menganalisis paket dokumen ter-sanitasi yang diberikan dan menyusun payload draf dokumen baru bertipe **{doc_label}**.
 {objective_block}
 {_token_security_rules_block()}
 
@@ -336,7 +342,32 @@ def generate_staging_files(
 
     schema: dict[str, Any] | None = None
     if requires_json:
-        _, schema = load_schema_for_type(template_type, paths.templates_dir)
+        _, loaded_schema = load_schema_for_type(
+            template_type,
+            paths.templates_dir,
+            custom_templates_dir=paths.custom_templates_dir,
+        )
+        if sanitize_objective and loaded_schema.get("is_custom"):
+            sanitized_fields: list[dict[str, Any]] = []
+            for fld in loaded_schema.get("fields", []):
+                fld_copy = dict(fld)
+                raw_desc = str(fld_copy.get("description") or "")
+                if raw_desc:
+                    clean_desc, _ = sanitize_manager_objective(raw_desc, paths=paths, persist_mapping=True)
+                    fld_copy["description"] = clean_desc
+                sanitized_fields.append(fld_copy)
+            clean_title, _ = sanitize_manager_objective(
+                str(loaded_schema.get("title") or template_type),
+                paths=paths,
+                persist_mapping=True,
+            )
+            schema = {
+                **loaded_schema,
+                "title": clean_title,
+                "fields": sanitized_fields,
+            }
+        else:
+            schema = loaded_schema
 
     short_prompt = build_managerial_prompt(
         task_mode=mode,
