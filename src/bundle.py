@@ -82,6 +82,7 @@ def assemble_sanitized_bundle(
     paths: AppPaths,
     selected_related_ids: list[str] | None = None,
     default_hops: int = 1,
+    include_reverse_ref: bool = True,
     persist_mapping: bool = True,
 ) -> BundleAssemblyResult:
     """Re-sanitize active and selected related documents from local raw Markdown and build bundle."""
@@ -89,7 +90,11 @@ def assemble_sanitized_bundle(
     if active_doc is None:
         raise ValueError(f"Dokumen aktif '{active_doc_id}' tidak ditemukan.")
 
-    related_candidates = store.get_related_documents(active_doc_id, hops=default_hops)
+    related_candidates = store.get_related_documents(
+        active_doc_id,
+        hops=default_hops,
+        include_reverse_ref=include_reverse_ref,
+    )
     related_by_id = {doc["doc_id"]: doc for doc in related_candidates}
 
     if selected_related_ids is None:
