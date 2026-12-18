@@ -73,12 +73,26 @@ class RelationStore:
                     source_doc_id TEXT NOT NULL,
                     target_doc_id TEXT NOT NULL,
                     relation_type TEXT NOT NULL CHECK(relation_type IN ('NEXT', 'REF')),
+                    auto_detected INTEGER NOT NULL DEFAULT 0,
+                    relation_reason TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (source_doc_id, target_doc_id, relation_type),
                     FOREIGN KEY (source_doc_id) REFERENCES documents(doc_id) ON DELETE CASCADE,
                     FOREIGN KEY (target_doc_id) REFERENCES documents(doc_id) ON DELETE CASCADE
                 );
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(document_relations)").fetchall()
+            }
+            if "auto_detected" not in cols:
+                conn.execute(
+                    "ALTER TABLE document_relations ADD COLUMN auto_detected INTEGER NOT NULL DEFAULT 0"
+                )
+            if "relation_reason" not in cols:
+                conn.execute(
+                    "ALTER TABLE document_relations ADD COLUMN relation_reason TEXT NOT NULL DEFAULT ''"
+                )
 
     def upsert_document(
         self,
@@ -327,37 +341,50 @@ class RelationStore:
             for hop in range(1, hops + 1):
                 next_frontier: list[str] = []
                 for current_id in frontier:
-                    neighbors: list[tuple[str, str]] = []
+                    neighbors: list[tuple[str, str, bool, str]] = []
                     prev_rows = conn.execute(
-                        "SELECT source_doc_id FROM document_relations WHERE target_doc_id = ? AND relation_type = 'NEXT'",
+                        "SELECT source_doc_id, auto_detected, relation_reason FROM document_relations WHERE target_doc_id = ? AND relation_type = 'NEXT'",
                         (current_id,),
                     ).fetchall()
                     for r in prev_rows:
-                        neighbors.append((r["source_doc_id"], "PREV"))
+                        neighbors.append(
+                            (r["source_doc_id"], "PREV", bool(r["auto_detected"]), str(r["relation_reason"] or ""))
+                        )
 
                     next_rows = conn.execute(
-                        "SELECT target_doc_id FROM document_relations WHERE source_doc_id = ? AND relation_type = 'NEXT'",
+                        "SELECT target_doc_id, auto_detected, relation_reason FROM document_relations WHERE source_doc_id = ? AND relation_type = 'NEXT'",
                         (current_id,),
                     ).fetchall()
                     for r in next_rows:
-                        neighbors.append((r["target_doc_id"], "NEXT"))
+                        neighbors.append(
+                            (r["target_doc_id"], "NEXT", bool(r["auto_detected"]), str(r["relation_reason"] or ""))
+                        )
 
                     ref_rows = conn.execute(
-                        "SELECT target_doc_id FROM document_relations WHERE source_doc_id = ? AND relation_type = 'REF' ORDER BY target_doc_id",
+                        "SELECT target_doc_id, auto_detected, relation_reason FROM document_relations WHERE source_doc_id = ? AND relation_type = 'REF' ORDER BY target_doc_id",
                         (current_id,),
                     ).fetchall()
                     for r in ref_rows:
-                        neighbors.append((r["target_doc_id"], "REF"))
+                        neighbors.append(
+                            (r["target_doc_id"], "REF", bool(r["auto_detected"]), str(r["relation_reason"] or ""))
+                        )
 
                     if include_reverse_ref:
                         rev_rows = conn.execute(
-                            "SELECT source_doc_id FROM document_relations WHERE target_doc_id = ? AND relation_type = 'REF' ORDER BY source_doc_id",
+                            "SELECT source_doc_id, auto_detected, relation_reason FROM document_relations WHERE target_doc_id = ? AND relation_type = 'REF' ORDER BY source_doc_id",
                             (current_id,),
                         ).fetchall()
                         for r in rev_rows:
-                            neighbors.append((r["source_doc_id"], "REFERENCED_BY"))
+                            neighbors.append(
+                                (
+                                    r["source_doc_id"],
+                                    "REFERENCED_BY",
+                                    bool(r["auto_detected"]),
+                                    str(r["relation_reason"] or ""),
+                                )
+                            )
 
-                    for neighbor_id, role in neighbors:
+                    for neighbor_id, role, is_auto, reason in neighbors:
                         if neighbor_id in visited:
                             continue
                         visited.add(neighbor_id)
@@ -365,6 +392,8 @@ class RelationStore:
                         if neighbor_doc is not None:
                             neighbor_doc["relation_role"] = role
                             neighbor_doc["hop"] = hop
+                            neighbor_doc["auto_detected"] = is_auto
+                            neighbor_doc["relation_reason"] = reason
                             results.append(neighbor_doc)
                             next_frontier.append(neighbor_id)
                 frontier = next_frontier
@@ -372,6 +401,105 @@ class RelationStore:
                     break
 
         return results
+
+    def _would_create_next_cycle(
+        self,
+        conn: sqlite3.Connection,
+        source_doc_id: str,
+        target_doc_id: str,
+    ) -> bool:
+        """Return True if target_doc_id already leads to source_doc_id via NEXT edges."""
+        cur = target_doc_id
+        seen: set[str] = set()
+        while cur and cur not in seen:
+            if cur == source_doc_id:
+                return True
+            seen.add(cur)
+            row = conn.execute(
+                "SELECT target_doc_id FROM document_relations WHERE source_doc_id = ? AND relation_type = 'NEXT'",
+                (cur,),
+            ).fetchone()
+            cur = str(row["target_doc_id"]) if row else ""
+        return False
+
+    def add_relation_if_absent(
+        self,
+        source_doc_id: str,
+        target_doc_id: str,
+        relation_type: str,
+        *,
+        auto_detected: bool = True,
+        reason: str = "",
+    ) -> bool:
+        """Non-destructively insert a NEXT or REF relation without overwriting existing edges."""
+        src = source_doc_id.strip()
+        dst = target_doc_id.strip()
+        rel = relation_type.strip().upper()
+        if not src or not dst or src == dst:
+            return False
+        if rel not in VALID_RELATION_TYPES:
+            raise ValueError(f"Tipe relasi tidak valid: '{relation_type}'.")
+
+        with self._connect() as conn:
+            self._ensure_doc_exists(conn, src)
+            self._ensure_doc_exists(conn, dst)
+
+            # Skip if any direct edge already connects src and dst in either direction
+            existing_pair = conn.execute(
+                """
+                SELECT 1 FROM document_relations
+                WHERE (source_doc_id = ? AND target_doc_id = ?)
+                   OR (source_doc_id = ? AND target_doc_id = ?)
+                """,
+                (src, dst, dst, src),
+            ).fetchone()
+            if existing_pair is not None:
+                return False
+
+            if rel == "NEXT":
+                out_exists = conn.execute(
+                    "SELECT 1 FROM document_relations WHERE source_doc_id = ? AND relation_type = 'NEXT'",
+                    (src,),
+                ).fetchone()
+                in_exists = conn.execute(
+                    "SELECT 1 FROM document_relations WHERE target_doc_id = ? AND relation_type = 'NEXT'",
+                    (dst,),
+                ).fetchone()
+                if out_exists is not None or in_exists is not None:
+                    return False
+                if self._would_create_next_cycle(conn, src, dst):
+                    return False
+
+            conn.execute(
+                """
+                INSERT INTO document_relations (
+                    source_doc_id, target_doc_id, relation_type, auto_detected, relation_reason
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (src, dst, rel, 1 if auto_detected else 0, reason.strip()),
+            )
+            return True
+
+    def list_all_relations(self) -> list[dict[str, Any]]:
+        """List all relation edges in SQLite ordered deterministically."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT source_doc_id, target_doc_id, relation_type, auto_detected, relation_reason
+                FROM document_relations
+                ORDER BY source_doc_id ASC, relation_type ASC, target_doc_id ASC
+                """
+            ).fetchall()
+            return [
+                {
+                    "source_doc_id": r["source_doc_id"],
+                    "target_doc_id": r["target_doc_id"],
+                    "relation_type": r["relation_type"],
+                    "auto_detected": bool(r["auto_detected"]),
+                    "relation_reason": str(r["relation_reason"] or ""),
+                }
+                for r in rows
+            ]
 
     def delete_document(self, doc_id: str) -> bool:
         """Delete a document and its relation edges from SQLite."""
