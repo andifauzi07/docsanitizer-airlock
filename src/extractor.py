@@ -281,7 +281,7 @@ def extract_pdf(file_path: Path | str) -> ExtractionResult:
         zone_counter: Counter[str] = Counter()
         total_tables = 0
 
-        for page_idx, page in enumerate(doc):
+        for page in doc:
             raw_text = page.get_text("text") or ""
             total_alnum += sum(1 for ch in raw_text if ch.isalnum())
             if page.get_images(full=False):

@@ -1,0 +1,53 @@
+name: Software Factory CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    name: Airlock Guard, Lint & Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Airlock Data Hygiene Check (No Tracked PII / Runtime State)
+        run: |
+          FORBIDDEN=$(git ls-files | grep -E '^(inbox|arsip|staging|output)/|^config/(mapping\.json|custom_terms\.json|relasi\.db)|^\.env$' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "::error::Runtime airlock state or secret files MUST NOT be tracked in Git:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Static Analysis & Lint (Ruff)
+        run: ruff check .
+
+      - name: Automated Unit & E2E Tests (Pytest)
+        run: pytest -v
