@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.extractor import extract_document
+from src.extractor import SUPPORTED_EXTENSIONS, extract_document
 from src.paths import AppPaths, atomic_write_text
 
 VALID_STATUSES = ("inbox", "archived")
@@ -434,7 +434,7 @@ class RelationStore:
             archived_filename = dest_path.name
 
             # Re-extract clean local raw markdown from the archived document if supported
-            if dest_path.suffix.lower() in (".docx", ".pdf"):
+            if dest_path.suffix.lower() in SUPPORTED_EXTENSIONS:
                 extraction = extract_fn(dest_path)
                 md_dest = paths.extracted_dir / f"{safe_id}.md"
                 atomic_write_text(md_dest, extraction.markdown, create_backup=False)

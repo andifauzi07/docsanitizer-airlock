@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Menyediakan kemampuan ekstraksi teks dokumen internal perusahaan (PDF digital dan DOCX) menjadi Markdown terstruktur, pencatatan metadata serta grafik relasi antar-dokumen secara lokal, perakitan paket konteks lintas dokumen, dan pengarsipan dokumen final.
+Menyediakan kemampuan ekstraksi dokumen dan data evaluasi manajerial perusahaan (`.pdf` digital, `.docx`, `.xlsx`, `.csv`, `.tsv`, `.md`, dan `.txt`) menjadi Markdown terstruktur, pencatatan metadata serta grafik relasi antar-dokumen secara lokal, perakitan paket konteks lintas dokumen, dan pengarsipan dokumen final.
 
 ## Requirements
 
@@ -16,6 +16,14 @@ Sistem MUST menerima unggahan atau pemilihan file `.pdf` (teks digital) dan `.do
 #### Scenario: Multi-page digital PDF deduplicates repeating headers and footers
 - **WHEN** pengguna mengunggah file `.pdf` teks digital multi-halaman yang memiliki kop surat atau nomor halaman berulang di setiap halaman
 - **THEN** sistem mempertahankan konteks halaman pertama dan menghapus pengulangan header atau footer pada halaman berikutnya dalam hasil Markdown terstruktur
+
+#### Scenario: Multi-sheet Excel spreadsheet preserves currency, percentages, and tabular profile
+- **WHEN** manajer mengunggah file `.xlsx` multi-sheet yang berisi tabel evaluasi KPI (format persentase), realisasi anggaran (format Rupiah), dan tanggal evaluasi
+- **THEN** sistem mengekstrak seluruh worksheet non-kosong menjadi tabel Markdown terstruktur lengkap dengan profil jumlah baris dan daftar kolom serta mempertahankan semantik mata uang (`Rp ...`), persentase (`...%`), dan tanggal ISO (`YYYY-MM-DD`) agar siap disanitasi dan dianalisis AI
+
+#### Scenario: Delimited CSV/TSV and plain-text notes extract cleanly across encodings
+- **WHEN** manajer mengunggah file `.csv` (termasuk pembatas titik-koma `;` dari Excel Windows atau BOM UTF-8), `.tsv`, `.md`, atau `.txt`
+- **THEN** sistem mendeteksi pembatas serta pengodean karakter secara otomatis dan mengonversinya menjadi Markdown terstruktur tanpa merusak isi sel
 
 ### Requirement: Early rejection of scanned image PDFs
 Sistem MUST mendeteksi file `.pdf` hasil pindaian gambar yang hampir tidak memiliki teks terekstrak dibandingkan keberadaan gambar halaman, dan MUST menolak file tersebut dengan pesan non-teknis yang jelas bahwa PDF scan belum didukung pada versi v1.0.
