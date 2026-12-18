@@ -1,180 +1,93 @@
-# DocSanitizer Airlock
+# DocSanitizer Airlock v2.0
 
-**Local-First Privacy Gateway** berbasis Python dan Streamlit untuk mengekstrak, menyamarkan (*sanitasi/pseudonimisasi*), meninjau, dan memulihkan (*de-sanitasi*) dokumen internal perusahaan (**SOP**, **SPK**, memo) agar aman dianalisis menggunakan AI Agent eksternal (**Claude**, **Codex**, **Antigravity**) tanpa membocorkan identitas asli, nominal kontrak, maupun data pribadi (PII) keluar dari perangkat lokal.
-
----
-
-## Ringkasan & Latar Belakang
-
-Manajer dan admin operasional non-teknis sering perlu menganalisis keterkaitan dokumen (sebelum, sesudah, dan referensi), meninjau risiko klausul, serta menyusun draf dokumen baru. Mengunggah dokumen mentah ke antarmuka AI eksternal berisiko membocorkan data sensitif, sementara menjalankan LLM lokal memakan sumber daya besar di laptop kantor standar.
-
-**DocSanitizer Airlock** menjembatani kebutuhan tersebut dengan arsitektur **3 lapisan lokal-pertama (*airlock*)** tanpa biaya API tambahan dan tanpa panggilan jaringan keluar otomatis:
-
-1. **Lapisan 1 — Ingesti, Relasi & Sanitasi Lokal:** Mengekstrak `.docx` dan `.pdf` digital ke Markdown terstruktur, mencatat graf relasi di SQLite, menyamarkan entitas sensitif secara deterministik, dan menyediakan Gerbang Review Markdown interaktif.
-2. **Lapisan 2 — Analisis AI Agent Eksternal (Manual Airlock):** Pengguna menyalin gabungan *prompt + paket bersih* ke clipboard atau melampirkan file staging ke antarmuka Claude / Codex / Antigravity. Prompt menginstruksikan AI mempertahankan seluruh token pseudonim dan menghasilkan blok Analisa Markdown + Payload JSON sesuai skema template.
-3. **Lapisan 3 — Validasi, De-sanitasi & Render DOCX Lokal:** Memvalidasi struktur JSON dan keutuhan token *sebelum* unmasking, mengembalikan nilai asli dari pemetaan lokal, lalu menghasilkan ringkasan `*_analisa.md` serta draf dokumen resmi `*_draft.docx` menggunakan `docxtpl`.
+**Plug-and-Play Local-First Managerial Data, Evaluation & Decision Airlock** — aplikasi desktop/web lokal berbasis Python & Streamlit bagi **manajer dan pimpinan operasional** untuk mengunggah banyak dokumen serta tabel data (`.xlsx`, `.csv`, `.tsv`, `.docx`, `.pdf`, `.md`, `.txt`), menghubungkan keterkaitan antar-dokumen secara otomatis, dan meminta AI Agent (**Claude**, **ChatGPT**, **Codex**, **Antigravity**) menarik data, mengevaluasi kinerja/SLA, serta menyusun rekomendasi keputusan **tanpa pernah membocorkan nama perusahaan, nama orang, nominal kontrak, maupun PII asli keluar dari komputer lokal**.
 
 ---
 
-## Fitur Utama
+## Instalasi & Menjalankan Secara Plug-and-Play (Tanpa Terminal!)
 
-### 1. Ekstraksi Dokumen & Graf Relasi SQLite (`src/extractor.py`, `src/relations.py`)
-- **Ekstraksi `.docx` (`python-docx`):** Mengiterasi paragraf dan tabel (`CT_P` dan `CT_Tbl`) secara berurutan agar posisi tabel terhadap pasal tetap akurat, serta membaca tabel pada *header* halaman pertama.
-- **Ekstraksi `.pdf` Digital (`PyMuPDF`):** Mengekstrak blok teks (`sort=True`) dan tabel (`find_tables()`), serta membersihkan *header*/*footer* berulang lintas halaman (dipertahankan sekali pada halaman pertama).
-- **Penolakan Dini PDF Scan:** Mendeteksi PDF berbasis gambar dengan teks terekstrak minim dan menolaknya dengan pesan yang jelas (OCR dijadwalkan sebagai pengembangan lanjutan).
-- **Graf Relasi & Siklus Arsip (`config/relasi.db`):** Menyimpan metadata dokumen (`doc_id`, `judul`, `tipe`, `versi`, `tanggal_berlaku`, `status`) serta relasi berurutan dua arah (`NEXT` untuk `prev_doc_id`/`next_doc_id`) dan banyak rujukan (`REF` untuk `ref_docs`).
-- **Perakitan Paket Lintas Dokumen (`src/bundle.py`):** Menyertakan dokumen aktif dan dokumen terkait (bawaan 1-hop), lalu melakukan **sanitasi ulang** dari teks mentah lokal terbaru (`config/extracted/`) agar istilah kamus yang baru ditambahkan ikut menyensor dokumen arsip.
+Anda **tidak perlu** mengetik perintah `venv` atau `pip install` secara manual. Pastikan komputer memiliki **Python 3.11+** (unduh dari https://www.python.org/downloads/ dan centang *"Add Python to PATH"*), lalu unduh/ekstrak folder proyek ini dan jalankan peluncur 1-klik sesuai sistem operasi:
 
-### 2. Mesin Sanitasi Deterministik 2 Lapis (`src/sanitize.py`)
-- **Berbasis *Span* Non-Destruktif:** Mengumpulkan kandidat rentang teks, menyelesaikan tumpang-tindih secara deterministik (mencegah rusaknya email yang mengandung nama PT/orang atau terpotongnya sub-kata), lalu merakit teks hasil sanitasi dalam satu lintasan.
-- **Lapis 1 — Kamus Tetap (`config/custom_terms.json`):** Mendukung nilai kanonik, daftar alias, prioritas kecocokan terpanjang, opsi batas kata utuh (`whole_word`), dan daftar abaikan (*allowlist* `ignore_terms`).
-- **Lapis 2 — Regex Konteks Indonesia (Tier 1 & Tier 2):** Menyamarkan entitas sensitif dengan kategori token semantik:
-  - `[ORG_xx]`, `[PERSON_xx]`
-  - `[EMAIL_xx]`, `[PHONE_xx]` (`+62`/`08`/telepon lokal & jangkar konteks `Telp`/`WA`/`Fax`)
-  - `[NPWP_xx]`, `[NIK_xx]`, `[BANK_ACCT_xx]` (jangkar konteks `NIK`, `KTP`, `NPWP`, `Rekening`, `VA`, `Bank ...`)
-  - `[AMOUNT_xx]` (`Rp`/`IDR`/`USD`) dan `[AMOUNT_WORDS_xx]` (*terbilang* rupiah)
-  - `[DOC_REF_xx]` (nomor surat/dokumen yang menjaga identitas unik relasi antar dokumen)
-  - `[DATE_xx_D<offset>]` (tanggal berlaku relatif terhadap `anchor_date` lokal, misalnya `D0`, `D365`, `D-30`, sehingga AI dapat menghitung durasi tanpa mengetahui tanggal kalender asli)
-- **Deteksi Peringatan Angka Mengambang:** Deretan angka 10–16 digit tanpa label konteks tidak dimask otomatis, melainkan dimunculkan sebagai `WarningItem` agar manusia memutuskan (*Masking* atau *Abaikan*).
-- **Pemetaan Persisten & Atomik (`config/mapping.json`):** Nomor urut token bersifat monotonik (tidak pernah dipakai ulang) dan seluruh pembaruan konfigurasi ditulis secara atomik melalui file sementara + `os.replace()` disertai cadangan `.bak`.
+- **Windows:** Klik ganda **[`launch_app.bat`](launch_app.bat)**
+- **macOS:** Klik ganda **[`launch_app.command`](launch_app.command)**
+- **Linux:** Jalankan `./launch_app.sh` (atau `python3 launch.py`)
 
-### 3. Gerbang Review Markdown & Ekspor Prompt (`app.py`, `src/review_renderer.py`, `src/prompt_builder.py`)
-- **Pratinjau Markdown Review Interaktif:** Merender heading, paragraf, daftar, blok kode, dan tabel Markdown dari paket bersih secara langsung dalam kontainer bergulir yang aman terhadap HTML (*escaping* penuh atas karakter `<`, `>`, `&`).
-- **Sorotan Visual & Keterlacakan:**
-  - *Badge* warna per kategori token lengkap dengan *tooltip* nilai kanonik asli saat *hover* (dengan opsi menyembunyikan nilai asli saat berbagi layar).
-  - Sorotan mencolok untuk angka peringatan 10–16 digit langsung di dalam kalimat/tabel.
-  - *Soft-hint* visual (garis bawah putus-putus) untuk kandidat sensitif yang berpotensi lolos sensor (misalnya prefiks badan usaha `PT`/`CV`/`UD`/`Yayasan` atau sapaan/gelar + nama kapital).
-  - Kotak pencarian kata/token, filter per dokumen dalam paket, dan filter jenis sorotan aktif.
-- **Pembaruan Kamus Cepat:** Menambahkan angka peringatan atau istilah yang lolos langsung ke `custom_terms.json` atau `ignore_terms` dan menyegarkan sanitasi seketika dari Tab 2.
-- **Ekspor Ganda Bersih (`staging/`):** Menyediakan tombol **Salin Gabungan (Prompt + Bundle)** maupun alur **Salin Prompt Ringkas + Unduh/Buka `staging/<DOC_ID>_bundle_clean.md`** dan `staging/prompt_template.txt` tanpa membawa markup HTML review.
+> **Apa yang terjadi saat dibuka pertama kali?**
+> `launch.py` otomatis membuat `.venv` lokal, memasang seluruh komponen (`streamlit`, `pymupdf`, `python-docx`, `docxtpl`, `openpyxl`), menyiapkan template standar, memverifikasi kesehatan modul, dan membuka browser di `http://127.0.0.1:8501`. Pembukaan kedua dan seterusnya langsung menyala dalam hitungan detik!
 
-### 4. Validasi Pra-Unmasking, De-sanitasi & Render DOCX (`src/restore.py`, `src/template_schema.py`)
-- **Pemisahan & Validasi Skema (`templates/*.schema.json`):** Memisahkan bagian `### [BAGIAN 1: ANALISA & RINGKASAN]` dan `### [BAGIAN 2: PAYLOAD_JSON]` (dengan *fallback* blok kode ````json```` valid terakhir), lalu mem-parsing dan memvalidasi seluruh field wajib terhadap skema `SOP` atau `SPK` *sebelum* unmasking.
-- **Penjagaan Integritas Token:** Memeriksa token berhuruf kapital di Analisa dan Payload JSON terhadap `mapping.json`. Token rusak atau karangan AI memblokir rendering dan menampilkan tombol perbaikan 1-klik, sedangkan placeholder aman `[PERLU DIISI MANUAL]` dan tanda kurung Markdown biasa (seperti `[x]`) tetap diizinkan.
-- **Unmasking & Rendering `docxtpl`:** Mengembalikan seluruh token ke nilai asli dengan penanganan karakter khusus JSON/XML (`"`, `\n`, `&`, `<`, `>`), lalu menghasilkan `output/<DOC_ID>_analisa.md` dan `output/<DOC_ID>_draft.docx` dari template standar generik (`templates/template_sop.docx` atau `templates/template_spk.docx`).
+Untuk uji kesiapan otomatis (tanpa membuka browser, misalnya oleh tim IT):
 
----
-
-## Alur Kerja di Antarmuka Web (4 Tab)
-
-1. **Tab 1 — `1. Unggah & Relasi`:** Unggah file `.docx`/`.pdf` digital (atau muat dokumen terdaftar), isi metadata (`doc_id`, `judul`, `tipe`, `versi`, `tanggal_berlaku`), tautkan `prev_doc_id` / `next_doc_id` / `ref_docs`, lalu simpan dan jalankan sanitasi.
-2. **Tab 2 — `2. Gerbang Review & Prompt`:** Atur template target (`SOP`/`SPK`), opsional isi *Tujuan / Instruksi Tambahan ke AI* (lalu klik **Sanitasi Ulang & Segarkan Paket**), tinjau pratinjau Markdown Review beserta peringatan/kandidat, perbarui kamus bila perlu, dan salin gabungan prompt atau lampirkan file `*_bundle_clean.md` ke AI Agent eksternal.
-3. **Tab 3 — `3. Restore & Output DOCX`:** Tempelkan respons lengkap AI Agent, validasi skema JSON & keutuhan token (perbaiki jika ada token rusak), lalu jalankan proses de-sanitasi untuk mengunduh `*_analisa.md` dan `*_draft.docx`.
-4. **Tab 4 — `4. Arsip & Kamus`:** Arsipkan dokumen final ke `arsip/`, lihat tabel dokumen terindeks (`relasi.db`), kelola entri `custom_terms.json` & `ignore_terms`, serta pantau `mapping.json` dan status backup `.bak`.
-
----
-
-## Persyaratan & Instalasi
-
-- **Python:** `>= 3.11`
-- **Dependensi (`requirements.txt`):**
-  - `streamlit>=1.35.0`
-  - `pymupdf>=1.24.0`
-  - `python-docx>=1.1.0`
-  - `docxtpl>=0.18.0`
-  - `pytest>=8.0.0`
-
-### Langkah Instalasi
-
-```powershell
-# 1. Buat dan aktifkan virtual environment
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# 2. Pasang seluruh dependensi
-pip install -r requirements.txt
+```bash
+python launch.py --check
 ```
 
 ---
 
-## Menjalankan Aplikasi
+## Cara Kerja Harian untuk Manajer (3 Langkah)
 
-### Opsi 1: Peluncur Sekali Klik / Tanpa CLI (Disarankan untuk Pengguna Harian)
-- **Windows:** Klik ganda file [`launch_app.bat`](launch_app.bat)
-- **Lintas platform:** Jalankan:
-  ```powershell
-  python launch.py
-  ```
-  Peluncur otomatis mencari port kosong mulai `8501`, menjalankan Streamlit secara lokal (`127.0.0.1`), menonaktifkan telemetri penggunaan (`--browser.gatherUsageStats=false`), dan membuka aplikasi di browser.
+> **Ingin langsung mencoba dalam 30 detik?** Klik tombol **"Muat Contoh Kasus Manajerial"** di panel kiri aplikasi! Sistem akan membuat paket contoh berisi *SOP Evaluasi Vendor*, *Kontrak SPK Logistik*, dan *Spreadsheet Excel KPI Q1* yang langsung saling berelasi otomatis.
 
-### Opsi 2: Langsung via Streamlit CLI
-```powershell
-streamlit run app.py
-```
+### Langkah 1 — Unggah Banyak Data & Peta Relasi Otomatis (Tab 1)
+- Drag-and-drop **banyak berkas sekaligus** (tabel Excel `.xlsx` multi-sheet, ekspor `.csv`/`.tsv`, dokumen `.docx`, `.pdf` digital, maupun memo `.md`/`.txt`).
+- **Mesin Relasi Otomatis (`src/auto_relations.py`)** langsung menghubungkan dokumen yang berkaitan tanpa bergantung urutan unggah:
+  - Menautkan tabel evaluasi Excel/CSV ke kontrak SPK atau SOP yang kodenya disebut di dalam sel/teks,
+  - Menyambung rantai versi dokumen (`v1.0 -> v2.0`),
+  - Menautkan dokumen yang membahas nomor surat resmi atau mitra/organisasi (`PT/CV/Yayasan ...`) yang sama.
+
+### Langkah 2 — Pilih Tugas Manajerial & Tanya AI Agent (Tab 2)
+- Pilih apa yang ingin Anda minta dari AI Agent:
+  1. **Evaluasi Kinerja, SLA & Kepatuhan** (audit realisasi tabel data terhadap aturan SOP/SPK),
+  2. **Tarik, Rekap & Bandingkan Data** (ekstraksi angka & tabel perbandingan lintas dokumen),
+  3. **Rekomendasi & Matriks Keputusan Manajerial** (perbandingan Opsi A/B/C, risiko, implikasi biaya, & rencana tindak lanjut),
+  4. **Pertanyaan Lanjutan Cepat** (diskusi lanjutan atas paket dokumen yang sudah dilampirkan),
+  5. **Analisa + Buat Draf Dokumen Resmi (`.docx`)** (`SOP` / `SPK` terstruktur).
+- **Ketik pertanyaan secara alami** (boleh menyebut nama PT, kode kontrak, atau nominal Rupiah asli — sistem **otomatis menyamarkan pertanyaan Anda** menjadi token yang cocok dengan isi paket dokumen!).
+- Gunakan tombol **Sensor Cepat 1-Klik** jika ada kandidat nama PT/orang atau angka peringatan yang ingin ikut disamarkan, lalu klik **Salin Gabungan (Prompt + Paket Data Bersih)** dan tempel (`Ctrl+V`) ke AI Agent favorit Anda.
+
+### Langkah 3 — Buka Sensor Jawaban AI & Unduh Laporan Keputusan Word `.docx` (Tab 3)
+- Tempel jawaban dari AI Agent (baik berupa laporan tabel bebas, matriks keputusan, maupun payload JSON draf).
+- Aplikasi memvalidasi keutuhan seluruh token (dilengkapi perbaikan 1-klik bila AI salah mengetik token), memulihkan seluruh nama perusahaan, nominal Rupiah, tanggal, dan kode dokumen asli, lalu menyediakan unduhan 1-klik:
+  - **Laporan Keputusan / Evaluasi Word (`*_laporan_keputusan.docx`)** lengkap dengan heading dan tabel Word terformat (atau draf template resmi `*_draft.docx` untuk mode SOP/SPK),
+  - **Ringkasan Markdown (`*_analisa.md`)**.
 
 ---
 
-## Struktur Proyek & Isolasi Data Lokal
-
-Aplikasi memisahkan **kode sumber/template** dari **direktori data operasional sensitif** (`src/paths.py`):
+## Arsitektur & Struktur Proyek
 
 ```text
-masking-gateway/
-├── app.py                              # Antarmuka web lokal Streamlit (4 tab)
-├── launch.py                           # Peluncur Python tanpa perlu perintah CLI Streamlit
-├── launch_app.bat                      # Pintasan klik-ganda Windows
+docsanitizer-airlock/
+├── app.py                              # Antarmuka web lokal Streamlit (4 tab manajerial)
+├── launch.py                           # Peluncur self-bootstrapping tanpa CLI (.venv + health check)
+├── launch_app.bat                      # Peluncur 1-klik Windows
+├── launch_app.command                  # Peluncur 1-klik macOS Finder
+├── launch_app.sh                       # Peluncur 1-klik Linux
 ├── PRD.md                              # Product Requirements Document
-├── pyproject.toml & requirements.txt   # Konfigurasi proyek dan dependensi
+├── pyproject.toml & requirements.txt   # Konfigurasi proyek, dependensi, & aturan Ruff
 ├── src/
-│   ├── paths.py                        # Resolusi path, DOCSANITIZER_DATA_DIR, & atomic write
-│   ├── extractor.py                    # Parser terstruktur .docx dan .pdf digital (PyMuPDF)
-│   ├── relations.py                    # Penyimpanan SQLite relasi.db & siklus arsip
-│   ├── sanitize.py                     # Mesin sanitasi span-based 2 lapis & mapping.json
-│   ├── bundle.py                       # Perakitan *_bundle_clean.md lintas dokumen
-│   ├── review_renderer.py              # Renderer Markdown Review HTML-safe untuk Tab 2
-│   ├── prompt_builder.py               # Generator prompt Analisa + Draf Baru & staging/
-│   ├── template_schema.py              # Validator & generator template generik SOP/SPK
-│   └── restore.py                      # Validator respons AI, unmasking, & render docxtpl
-├── templates/
-│   ├── template_sop.docx               # Master template generik SOP (tag Jinja2 docxtpl)
-│   ├── template_sop.schema.json        # Skema payload JSON SOP (single source of truth)
-│   ├── template_spk.docx               # Master template generik SPK (tag Jinja2 docxtpl)
-│   └── template_spk.schema.json        # Skema payload JSON SPK (single source of truth)
-├── config/
-│   ├── custom_terms.example.json       # Contoh struktur kamus istilah & allowlist
-│   └── mapping.example.json            # Contoh struktur tabel pemetaan token
-├── openspec/                           # Spesifikasi & arsip perubahan proyek (OpenSpec)
-└── tests/                              # Suite pengujian unit, UI (AppTest), & E2E
+│   ├── paths.py                        # Isolasi DOCSANITIZER_DATA_DIR & atomic write (.bak)
+│   ├── extractor.py                    # Ekstraktor .docx, .pdf, .xlsx, .csv, .tsv, .md, .txt
+│   ├── relations.py                    # Graf relasi SQLite dua arah & siklus arsip
+│   ├── auto_relations.py               # Penemuan relasi dokumen otomatis & diagram Mermaid
+│   ├── sanitize.py                     # Mesin sanitasi deterministik 2 lapis & mapping.json
+│   ├── bundle.py                       # Perakitan paket konteks lintas dokumen (1-hop / 2-hop)
+│   ├── review_renderer.py              # Pratinjau Markdown Review HTML-safe & deteksi kandidat 1-klik
+│   ├── prompt_builder.py               # 5 Mode Tugas Manajerial & sanitasi otomatis pertanyaan
+│   ├── restore.py                      # Validasi token, unmasking, render docxtpl & laporan Word .docx
+│   ├── template_schema.py              # Generator & validator template standar SOP/SPK
+│   └── demo_seed.py                    # Generator kasus contoh manajerial 1-klik (SOP + SPK + Excel KPI)
+├── templates/                          # Master template_sop.docx, template_spk.docx & *.schema.json
+├── openspec/                           # Spesifikasi hidup & aturan arsitektur (OpenSpec)
+└── tests/                              # Suite pengujian otomatis unit, integrasi, & Streamlit AppTest
 ```
 
-### Direktori Data Operasional (Diabaikan oleh `.gitignore`)
-Saat aplikasi berjalan, direktori dan berkas kerja berikut dibuat secara otomatis di `DOCSANITIZER_DATA_DIR` (bawaan: root proyek):
-- `inbox/` — File unggahan sumber `.docx` / `.pdf`
-- `arsip/` — Dokumen final yang sudah disetujui dan diarsipkan
-- `config/custom_terms.json`, `config/mapping.json`, `config/relasi.db`, `config/extracted/`, dan cadangan `*.bak`
-- `staging/` — `*_bundle_clean.md` dan `prompt_template.txt`
-- `output/` — Hasil akhir `*_analisa.md` dan `*_draft.docx`
-
-> **Tips Privasi:** Untuk memastikan file sensitif (`mapping.json`, `relasi.db`, dokumen asli, dan output ter-unmask) tidak ikut tersinkron ke OneDrive, Google Drive, atau Dropbox, setel variabel lingkungan **`DOCSANITIZER_DATA_DIR`** ke direktori lokal di luar folder sinkronisasi cloud sebelum menjalankan aplikasi:
-> ```powershell
-> $env:DOCSANITIZER_DATA_DIR = "C:\LocalData\DocSanitizer"
-> python launch.py
-> ```
-> Sidebar aplikasi akan menampilkan peringatan otomatis jika lokasi data aktif terdeteksi berada di dalam folder sinkronisasi cloud.
+### Isolasi Data Privasi Lokal
+Seluruh berkas operasional sensitif (`inbox/`, `arsip/`, `config/mapping.json`, `config/custom_terms.json`, `config/relasi.db`, `staging/`, `output/`) tetap tersimpan 100% di komputer lokal, diabaikan oleh `.gitignore`, dan dijaga oleh **Airlock Data Hygiene Check** pada GitHub Actions CI. Untuk menempatkan data operasional di luar folder sinkronisasi cloud (OneDrive/Google Drive/Dropbox), setel variabel lingkungan `DOCSANITIZER_DATA_DIR` ke folder lokal pilihan Anda.
 
 ---
 
-## Pengujian (`pytest`)
+## Verifikasi & Quality Gate (`ruff` + `pytest`)
 
-Seluruh logika domain dan alur antarmuka diuji secara lokal tanpa koneksi jaringan melalui `pytest`:
-- `tests/test_extractor_relations.py` — Ekstraksi tabel DOCX, deduplikasi header PDF, penolakan PDF scan, relasi SQLite dua arah, dan siklus arsip
-- `tests/test_sanitize.py` — Proteksi email komposit, batas kata utuh, *terbilang*, `[DOC_REF_xx]`, tanggal relatif `D<offset>`, *warning* angka mengambang, allowlist, dan persistensi token lintas sesi
-- `tests/test_review_renderer.py` — Rendering blok/tabel Markdown, *HTML escaping*, badge token + tooltip, *warning*, *soft-hint*, dan pencarian kata
-- `tests/test_restore.py` — Pemisahan respons AI, validasi skema JSON, pemblokiran & saran perbaikan token asing, izin `[PERLU DIISI MANUAL]`, unmasking karakter khusus, dan render `.docx`
-- `tests/test_e2e_workflow.py` — Pengujian alur penuh lintas tab termasuk Streamlit `AppTest`
-
-Jalankan seluruh suite pengujian dengan:
-
-```powershell
-python -m pytest -q
+```bash
+ruff check .
+pytest -v
 ```
-
----
-
-## Batasan v1.0 & Pengembangan Lanjutan
-
-- **PDF Hasil Scan (OCR):** Belum didukung pada v1.0 dan akan ditolak secara eksplisit saat unggah (direncanakan untuk v1.1 melalui integrasi OCR lokal).
-- **Deteksi NER Otomatis:** Di luar kamus tetap (`custom_terms.json`) dan pola regex konteks Indonesia, penyaringan entitas unik/naratif mengandalkan pemeriksaan manusia pada Gerbang Review Tab 2.
-- **Keterbatasan Pseudonimisasi:** Penyensoran menyamarkan identitas, angka, dan penanda eksplisit, namun tidak menyembunyikan logika bisnis deskriptif secara penuh; tinjau pratinjau di Tab 2 sebelum menyalin keluar.
-- **Template Perusahaan Kustom:** v1.0 menyertakan template standar generik **SOP** dan **SPK** yang dapat diganti atau disesuaikan selama variabel Jinja2 di `.docx` sinkron dengan `.schema.json` pendampingnya.
-- **Dokumentasi Tambahan:** Lihat [PRD.md](PRD.md) serta arsip spesifikasi dan keputusan desain di [`openspec/changes/archive/`](openspec/changes/archive/).
