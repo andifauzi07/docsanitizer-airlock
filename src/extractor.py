@@ -1,19 +1,68 @@
-"""Structured document extraction for digital .docx and .pdf files."""
+"""Structured document & managerial data extraction (.docx, .pdf, .xlsx, .csv, .tsv, .md, .txt)."""
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
+import openpyxl
 import pymupdf
 from docx import Document
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
 from docx.table import Table
 from docx.text.paragraph import Paragraph
+
+SUPPORTED_EXTENSIONS: tuple[str, ...] = (
+    ".docx",
+    ".pdf",
+    ".xlsx",
+    ".csv",
+    ".tsv",
+    ".md",
+    ".txt",
+)
+
+DOCUMENT_TYPES: tuple[str, ...] = (
+    "SOP",
+    "SPK",
+    "DATA_EVALUASI",
+    "LAPORAN",
+    "MEMO",
+    "KEBIJAKAN",
+    "LAINNYA",
+)
+
+
+def infer_document_type(filename: str) -> str:
+    """Infer a sensible managerial document type from filename and extension."""
+    path = Path(filename)
+    suffix = path.suffix.lower()
+    stem_lower = path.stem.lower()
+
+    if suffix in (".xlsx", ".csv", ".tsv"):
+        if any(kw in stem_lower for kw in ("laporan", "report")):
+            return "LAPORAN"
+        return "DATA_EVALUASI"
+    if any(kw in stem_lower for kw in ("spk", "kontrak", "perjanjian", "pks", "mou", "vendor")):
+        return "SPK"
+    if any(kw in stem_lower for kw in ("memo", "nota", "risalah", "notulen")):
+        return "MEMO"
+    if any(kw in stem_lower for kw in ("laporan", "evaluasi", "audit", "review", "kinerja", "kpi")):
+        return "LAPORAN"
+    if any(kw in stem_lower for kw in ("kebijakan", "policy", "sk-", "sk_")):
+        return "KEBIJAKAN"
+    if any(kw in stem_lower for kw in ("sop", "prosedur", "panduan")):
+        return "SOP"
+    if suffix in (".md", ".txt"):
+        return "MEMO"
+    return "SOP"
 
 
 class ExtractionError(Exception):
@@ -398,14 +447,262 @@ def extract_pdf(file_path: Path | str) -> ExtractionResult:
     )
 
 
+def _decode_text_bytes(raw_bytes: bytes) -> str:
+    """Decode text/CSV bytes safely across UTF-8 (with BOM) and Windows-1252/Latin-1."""
+    for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw_bytes.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode("utf-8", errors="replace")
+
+
+def _format_idr_integer(val: int) -> str:
+    return f"{val:,}".replace(",", ".")
+
+
+def _format_excel_cell(value: Any, number_format: str | None = None) -> str:
+    """Format an openpyxl cell value preserving currency, percentage, and ISO date semantics."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "YA" if value else "TIDAK"
+    if isinstance(value, datetime):
+        if value.hour == 0 and value.minute == 0 and value.second == 0:
+            return value.date().isoformat()
+        return value.replace(microsecond=0).isoformat(sep=" ")
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, time):
+        return value.strftime("%H:%M:%S")
+
+    fmt = (number_format or "").strip()
+    fmt_lower = fmt.lower()
+
+    if isinstance(value, int | float):
+        # Percentage format in Excel (e.g., 0.0%, 0%, 0.00%)
+        if "%" in fmt_lower:
+            pct = float(value) * 100.0
+            if abs(pct - round(pct)) < 1e-9:
+                return f"{round(pct)}%"
+            return f"{pct:.2f}".rstrip("0").rstrip(".") + "%"
+
+        # Indonesian Rupiah currency format
+        if "rp" in fmt_lower or "idr" in fmt_lower:
+            sign = "-" if value < 0 else ""
+            abs_val = abs(float(value))
+            if abs(abs_val - round(abs_val)) < 1e-6:
+                return f"{sign}Rp {_format_idr_integer(round(abs_val))}"
+            int_part = int(abs_val)
+            frac_part = round((abs_val - int_part) * 100)
+            return f"{sign}Rp {_format_idr_integer(int_part)},{frac_part:02d}"
+
+        # USD currency format
+        if "usd" in fmt_lower or "[$$" in fmt_lower or fmt.startswith("$"):
+            sign = "-" if value < 0 else ""
+            abs_val = abs(float(value))
+            if abs(abs_val - round(abs_val)) < 1e-6:
+                return f"{sign}USD {round(abs_val):,}"
+            return f"{sign}USD {abs_val:,.2f}"
+
+        if isinstance(value, float):
+            if abs(value - round(value)) < 1e-9:
+                return str(round(value))
+            return f"{value:.4f}".rstrip("0").rstrip(".")
+        return str(value)
+
+    return str(value).strip()
+
+
+def extract_xlsx(file_path: Path | str) -> ExtractionResult:
+    """Extract all non-empty worksheets from an Excel .xlsx file into structured Markdown tables."""
+    path = Path(file_path)
+    if not path.exists():
+        raise ExtractionError(f"File Excel tidak ditemukan: {path}")
+
+    try:
+        wb_values = openpyxl.load_workbook(str(path), data_only=True)
+        wb_formulas = openpyxl.load_workbook(str(path), data_only=False)
+    except Exception as exc:
+        raise ExtractionError(f"Gagal membuka file Excel '{path.name}': {exc}") from exc
+
+    sheet_blocks: list[str] = []
+    total_tables = 0
+    non_empty_sheets = 0
+
+    try:
+        for sheet_name in wb_values.sheetnames:
+            ws_val = wb_values[sheet_name]
+            ws_fml = wb_formulas[sheet_name]
+            max_row = ws_val.max_row or 0
+            max_col = ws_val.max_column or 0
+            if max_row == 0 or max_col == 0:
+                continue
+
+            rows_str: list[list[str]] = []
+            for r_idx in range(1, max_row + 1):
+                row_cells: list[str] = []
+                has_content = False
+                for c_idx in range(1, max_col + 1):
+                    cell_val = ws_val.cell(row=r_idx, column=c_idx)
+                    raw_v = cell_val.value
+                    if raw_v is None:
+                        # Fallback if formula value was never cached by Excel
+                        fml_v = ws_fml.cell(row=r_idx, column=c_idx).value
+                        if fml_v is not None and not (isinstance(fml_v, str) and fml_v.startswith("=")):
+                            raw_v = fml_v
+                    formatted = _format_excel_cell(raw_v, cell_val.number_format)
+                    if formatted:
+                        has_content = True
+                    row_cells.append(formatted)
+                if has_content:
+                    rows_str.append(row_cells)
+
+            if not rows_str:
+                continue
+
+            md_table = _rows_to_markdown_table(rows_str)
+            if not md_table:
+                continue
+
+            non_empty_sheets += 1
+            total_tables += 1
+            header_cols = [c.strip() for c in rows_str[0] if c.strip()]
+            data_row_count = max(0, len(rows_str) - 1)
+            cols_preview = ", ".join(header_cols[:10])
+            if len(header_cols) > 10:
+                cols_preview += f", ... (+{len(header_cols) - 10} kolom)"
+
+            block_lines = [
+                f"## Sheet: {sheet_name}",
+                f"- **Jumlah Baris Data:** {data_row_count} | **Kolom:** {cols_preview or '-'}",
+                "",
+                md_table,
+            ]
+            sheet_blocks.append("\n".join(block_lines))
+    finally:
+        wb_values.close()
+        wb_formulas.close()
+
+    if not sheet_blocks:
+        raise ExtractionError(f"File Excel '{path.name}' tidak memiliki tabel atau data yang dapat diekstrak.")
+
+    markdown = "\n\n".join(sheet_blocks).strip() + "\n"
+    return ExtractionResult(
+        markdown=markdown,
+        source_format="xlsx",
+        page_count=non_empty_sheets,
+        char_count=len(markdown),
+        table_count=total_tables,
+        warnings=[],
+    )
+
+
+def _detect_csv_delimiter(sample_text: str, suffix: str) -> str:
+    if suffix == ".tsv":
+        return "\t"
+    first_lines = [line for line in sample_text.splitlines()[:15] if line.strip()]
+    sample = "\n".join(first_lines)
+    if sample:
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=";,\t|")
+            return dialect.delimiter
+        except csv.Error:
+            pass
+    counts = {delim: sum(line.count(delim) for line in first_lines) for delim in (";", ",", "\t", "|")}
+    best_delim, best_count = max(counts.items(), key=lambda item: item[1])
+    return best_delim if best_count > 0 else ","
+
+
+def extract_delimited_text(file_path: Path | str) -> ExtractionResult:
+    """Extract a .csv or .tsv dataset into a structured Markdown table with column profile."""
+    path = Path(file_path)
+    if not path.exists():
+        raise ExtractionError(f"File data tidak ditemukan: {path}")
+
+    raw_bytes = path.read_bytes()
+    if not raw_bytes.strip():
+        raise ExtractionError(f"File '{path.name}' kosong.")
+
+    decoded = _decode_text_bytes(raw_bytes)
+    suffix = path.suffix.lower()
+    delimiter = _detect_csv_delimiter(decoded, suffix)
+
+    reader = csv.reader(io.StringIO(decoded), delimiter=delimiter)
+    rows: list[list[str]] = []
+    for row in reader:
+        cleaned = [cell.strip() for cell in row]
+        if any(cleaned):
+            rows.append(cleaned)
+
+    if not rows:
+        raise ExtractionError(f"File '{path.name}' tidak memuat baris data yang valid.")
+
+    md_table = _rows_to_markdown_table(rows)
+    if not md_table:
+        raise ExtractionError(f"File '{path.name}' tidak memuat sel data yang dapat diekstrak.")
+
+    header_cols = [c for c in rows[0] if c]
+    data_row_count = max(0, len(rows) - 1)
+    cols_preview = ", ".join(header_cols[:10])
+    if len(header_cols) > 10:
+        cols_preview += f", ... (+{len(header_cols) - 10} kolom)"
+
+    fmt_name = "tsv" if suffix == ".tsv" else "csv"
+    markdown = (
+        f"## Dataset: {path.name}\n"
+        f"- **Jumlah Baris Data:** {data_row_count} | **Kolom:** {cols_preview or '-'}\n\n"
+        f"{md_table}\n"
+    )
+    return ExtractionResult(
+        markdown=markdown,
+        source_format=fmt_name,
+        page_count=1,
+        char_count=len(markdown),
+        table_count=1,
+        warnings=[],
+    )
+
+
+def extract_plain_text(file_path: Path | str) -> ExtractionResult:
+    """Extract a .md or .txt managerial note/memo into structured UTF-8 Markdown."""
+    path = Path(file_path)
+    if not path.exists():
+        raise ExtractionError(f"File teks tidak ditemukan: {path}")
+
+    raw_bytes = path.read_bytes()
+    decoded = _decode_text_bytes(raw_bytes).replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not decoded:
+        raise ExtractionError(f"File teks '{path.name}' kosong.")
+
+    markdown = decoded + "\n"
+    fmt_name = "md" if path.suffix.lower() == ".md" else "txt"
+    table_count = sum(1 for line in decoded.splitlines() if line.strip().startswith("|---") or "| ---" in line)
+    return ExtractionResult(
+        markdown=markdown,
+        source_format=fmt_name,
+        page_count=1,
+        char_count=len(markdown),
+        table_count=1 if table_count > 0 else 0,
+        warnings=[],
+    )
+
+
 def extract_document(file_path: Path | str) -> ExtractionResult:
-    """Dispatch document extraction based on file suffix (.docx or .pdf)."""
+    """Dispatch extraction based on file suffix (.docx, .pdf, .xlsx, .csv, .tsv, .md, .txt)."""
     path = Path(file_path)
     suffix = path.suffix.lower()
     if suffix == ".docx":
         return extract_docx(path)
     if suffix == ".pdf":
         return extract_pdf(path)
+    if suffix == ".xlsx":
+        return extract_xlsx(path)
+    if suffix in (".csv", ".tsv"):
+        return extract_delimited_text(path)
+    if suffix in (".md", ".txt"):
+        return extract_plain_text(path)
+    supported_list = ", ".join(SUPPORTED_EXTENSIONS)
     raise ExtractionError(
-        f"Format file '{suffix or '(tanpa ekstensi)'}' tidak didukung. Unggah file .pdf (digital) atau .docx."
+        f"Format file '{suffix or '(tanpa ekstensi)'}' tidak didukung. Format yang didukung: {supported_list}."
     )
