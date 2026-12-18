@@ -892,3 +892,62 @@ def render_review_markdown(
         search_match_count=ctx.search_match_count,
         token_counts_by_category=dict(sorted(ctx.token_counts_by_category.items())),
     )
+
+
+@dataclass(frozen=True)
+class DetectedCandidate:
+    """An unmasked candidate entity (organization or person) surfaced for 1-click masking."""
+
+    value: str
+    suggested_category: str  # "ORG" or "PERSON"
+    suggested_aliases: tuple[str, ...] = ()
+
+
+def extract_sensitive_candidates(
+    markdown_text: str,
+    *,
+    ignore_terms: Iterable[str] | None = None,
+) -> list[DetectedCandidate]:
+    """Extract unique unmasked PT/CV/Yayasan and Bapak/Ibu/Sdr. candidate entities for 1-click masking."""
+    ignore_lower = {
+        str(item).strip().lower() for item in (ignore_terms or []) if str(item).strip()
+    }
+    seen_lower: set[str] = set()
+    candidates: list[DetectedCandidate] = []
+
+    for match in RE_HINT_ORG.finditer(markdown_text or ""):
+        val = " ".join(match.group(0).split()).strip(".,;:)")
+        if len(val) < 5 or val.lower() in ignore_lower or val.lower() in seen_lower:
+            continue
+        seen_lower.add(val.lower())
+        # Suggest bare company body without PT/CV prefix as alias
+        bare = re.sub(r"^(?:PT|CV|UD|PD|Firma|Yayasan|Koperasi)\.?\s+", "", val, flags=re.IGNORECASE).strip()
+        aliases = (bare,) if bare and bare.lower() != val.lower() and len(bare) >= 5 else ()
+        candidates.append(DetectedCandidate(value=val, suggested_category="ORG", suggested_aliases=aliases))
+
+    for match in RE_HINT_PERSON.finditer(markdown_text or ""):
+        val = " ".join(match.group(0).split()).strip(".,;:)")
+        if len(val) < 5 or val.lower() in ignore_lower or val.lower() in seen_lower:
+            continue
+        seen_lower.add(val.lower())
+        bare = re.sub(
+            r"^(?:Bapak|Ibu|Sdr\.?|Sdri\.?|Bp\.?|Ir\.?|Dr\.?|Drs\.?|Dra\.?|Prof\.?)\s+",
+            "",
+            val,
+            flags=re.IGNORECASE,
+        ).strip()
+        canonical = bare if len(bare) >= 3 else val
+        aliases_list = [val] if canonical != val else []
+        if canonical.lower() in ignore_lower or canonical.lower() in seen_lower:
+            if canonical != val:
+                continue
+        seen_lower.add(canonical.lower())
+        candidates.append(
+            DetectedCandidate(
+                value=canonical,
+                suggested_category="PERSON",
+                suggested_aliases=tuple(aliases_list),
+            )
+        )
+
+    return candidates
